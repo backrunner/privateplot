@@ -6,10 +6,13 @@ import {
 	PluginSettingTab,
 	Setting,
 	TFile,
+	requestUrl,
 } from "obsidian";
-import { load, dump } from "js-yaml";
+import * as yaml from "yaml";
+import { getBaseUrl } from "../shared/host";
+import { isMissingArticle, readNote, type Publication } from "../shared/publishing";
 
-// Remember to rename these classes and interfaces!
+type Note = ReturnType<typeof readNote>;
 
 interface PrivateplotSettings {
 	instanceHost: string;
@@ -23,66 +26,9 @@ const DEFAULT_SETTINGS: PrivateplotSettings = {
 	concurrency: 5,
 };
 
-interface FrontMatter {
-	"privateplot-id"?: string;
-	"privateplot-host"?: string;
-	"privateplot-last-published"?: string;
-	title?: string;
-	summary?: string;
-	slug?: string;
-	draft?: boolean;
-	[key: string]: unknown;
-}
-
-interface ArticleResponse {
-	id: string;
-	title: string;
-	content: string;
-	summary?: string;
-	slug?: string;
-}
-
-/**
- * Patch fetch to bypass the cors issue, the app://obsidian.md is not standard and will be modified by Cloudflare
- */
-import nfetch from 'node-fetch';
-
-// @ts-ignore
-globalThis.fetch = nfetch
-// @ts-ignore
-globalThis.Headers = nfetch.Headers
-// @ts-ignore
-globalThis.Request = nfetch.Request
-// @ts-ignore
-globalThis.Response = nfetch.Response
-
-/**
- * Normalizes a host string by removing protocol and trailing slashes
- * @param host - The host string to normalize
- * @returns The normalized host string
- */
-function normalizeHost(host: string | undefined): string {
-	if (!host) return '';
-	return host.replace(/^(https?:\/\/)/, "").replace(/\/+$/, "");
-}
-
-/**
- * Ensures a URL has the correct protocol prefix
- */
-function getBaseUrl(host: string): string {
-	// Remove any existing protocol
-	const cleanHost = host.replace(/^(https?:\/\/)/, "");
-
-	// Add appropriate protocol
-	const protocol =
-		cleanHost === "localhost" || cleanHost.startsWith("localhost:")
-			? "http"
-			: "https";
-	return `${protocol}://${cleanHost}`;
-}
-
 export default class PrivateplotPlugin extends Plugin {
 	settings!: PrivateplotSettings;
+	private readonly pending = new Set<TFile>();
 
 	async onload() {
 		await this.loadSettings();
@@ -153,329 +99,104 @@ export default class PrivateplotPlugin extends Plugin {
 		await this.saveData(this.settings);
 	}
 
-	/**
-	 * Makes an API request to the PrivatePlot instance
-	 */
-	async apiRequest<T = unknown>(options: {
-		method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-		body?: Record<string, unknown>;
-		path: string;
-		queryParams?: Record<string, string>;
-	}): Promise<{
-		success: boolean;
-		data?: T;
-		error?: string;
-		status?: number;
-	}> {
-		if (!this.settings.instanceHost) {
-			return {
-				success: false,
-				error: "No instance host configured. Please set it in the plugin settings.",
-			};
+	private async withNote(file: TFile, action: (note: Note, settings: PrivateplotSettings) => Promise<void>) {
+		const settings = { ...this.settings };
+		if (!settings.instanceHost || !settings.authToken) {
+			new Notice("Please configure PrivatePlot settings first");
+			return;
 		}
-
-		if (!this.settings.authToken) {
-			return {
-				success: false,
-				error: "No auth token configured. Please set it in the plugin settings.",
-			};
+		if (this.pending.has(file)) {
+			new Notice("A PrivatePlot operation is already in progress for this note");
+			return;
 		}
-
-		const baseUrl = getBaseUrl(this.settings.instanceHost);
-
-		// Build URL with query parameters
-		let url = `${baseUrl}${options.path}`;
-		if (
-			options.queryParams &&
-			Object.keys(options.queryParams).length > 0
-		) {
-			const params = new URLSearchParams();
-			Object.entries(options.queryParams).forEach(([key, value]) => {
-				params.append(key, value);
-			});
-			url += `?${params.toString()}`;
-		}
-
-		// Prepare headers
-		const headers: Record<string, string> = {
-			"Content-Type": "application/json",
-			"X-Internal-Auth-Token": this.settings.authToken,
-		};
-
-		// Prepare request options
-		const requestOptions: RequestInit = {
-			method: options.method || "GET",
-			headers,
-		};
-
-		// Add body if provided
-		if (options.body && options.method !== "GET") {
-			requestOptions.body = JSON.stringify(options.body);
-		}
-
+		this.pending.add(file);
 		try {
-			const response = await fetch(url, requestOptions);
-			const status = response.status;
-
-			if (!response.ok) {
-				const errorText = await response.text();
-				return {
-					success: false,
-					error: errorText,
-					status,
-				};
-			}
-
-			// Parse JSON response if content exists
-			let data: T | undefined;
-			const contentType = response.headers.get("content-type");
-			if (contentType && contentType.includes("application/json")) {
-				const text = await response.text();
-				if (text) {
-					data = JSON.parse(text) as T;
-				}
-			}
-
-			return {
-				success: true,
-				data,
-				status,
-			};
+			settings.instanceHost = getBaseUrl(settings.instanceHost);
+			const note = readNote(await this.app.vault.read(file), yaml);
+			await action(note, settings);
 		} catch (error) {
-			return {
-				success: false,
-				error: `Network error: ${String(error)}`,
-			};
+			new Notice(String(error));
+		} finally {
+			this.pending.delete(file);
 		}
 	}
 
-	/**
-	 * Publishes an article to PrivatePlot
-	 */
-	async publishArticle(file: TFile) {
-		try {
-			// Check settings
-			if (!this.settings.instanceHost || !this.settings.authToken) {
-				new Notice("Please configure PrivatePlot settings first");
+	private async requestArticle(settings: PrivateplotSettings, method: string, id?: string, article?: ReturnType<Note["article"]>) {
+		const url = new URL(settings.instanceHost + "/api/internal/article");
+		if (id) url.searchParams.set("id", id);
+		return requestUrl({
+			url: url.href,
+			method,
+			headers: { "X-Internal-Auth-Token": settings.authToken },
+			contentType: "application/json",
+			body: article && JSON.stringify(article),
+			throw: false,
+		});
+	}
+
+	private async savePublication(file: TFile, original: Note, publication: Publication | null) {
+		const update = (text: string) => {
+			const latest = readNote(text, yaml);
+			if (latest.id !== original.id || latest.host !== original.host) {
+				throw new Error("The note's publication metadata changed during the request");
+			}
+			return latest.withPublication(publication);
+		};
+		if (typeof this.app.vault.process === "function") {
+			await this.app.vault.process(file, update);
+		} else {
+			// Older supported versions of Obsidian predate Vault.process.
+			await this.app.vault.modify(file, update(await this.app.vault.read(file)));
+		}
+	}
+
+	public async publishArticle(file: TFile) {
+		await this.withNote(file, async (note, settings) => {
+			if (note.draft && !await this.confirmPublishDraft()) {
+				new Notice("Publishing cancelled");
 				return;
 			}
-
-			// Read file content
-			const content = await this.app.vault.read(file);
-			const frontMatterMatch = content.match(/^---\n([\s\S]*?)\n---/);
-
-			// Get filename without extension as default title
-			const fileName = file.basename;
-			// Convert kebab-case or snake_case to Title Case
-			const defaultTitle = fileName
-				.replace(/[-_]/g, " ")
-				.replace(/\b\w/g, (char: string) => char.toUpperCase());
-
-			let frontMatter: FrontMatter = {};
-			let markdownContent = content;
-			let frontMatterIndent = "";
-
-			if (frontMatterMatch) {
-				try {
-					frontMatter = load(frontMatterMatch[1]) as FrontMatter;
-					markdownContent = content
-						.slice(frontMatterMatch[0].length)
-						.trim();
-
-					const indentMatch = frontMatterMatch[1].match(/^( +)/m);
-					if (indentMatch) {
-						frontMatterIndent = indentMatch[1];
-					}
-				} catch (e) {
-					new Notice(`Error parsing frontmatter: ${e}`);
-					return;
-				}
+			const article = note.article(file.basename);
+			const id = note.publishedId(settings.instanceHost);
+			new Notice(`Publishing ${article.title}...`);
+			let response = await this.requestArticle(settings, id ? "PATCH" : "PUT", id, article);
+			if (id && isMissingArticle(response.status, response.text)) {
+				response = await this.requestArticle(settings, "PUT", undefined, article);
 			}
-
-			// Check if file is a draft
-			if (frontMatter.draft === true) {
-				const confirmDraft = await this.confirmPublishDraft();
-				if (!confirmDraft) {
-					new Notice("Publishing cancelled");
-					return;
-				}
+			if (response.status < 200 || response.status >= 300) {
+				throw new Error(`Failed to publish (${response.status}): ${response.text}`);
 			}
-
-			// Show publishing notice
-			new Notice(`Publishing ${frontMatter.title || defaultTitle}...`);
-
+			const savedId = response.json?.id;
+			if (typeof savedId !== "string" || !savedId) throw new Error("The server did not return an article ID");
 			try {
-				let result;
-
-				// Update existing article
-				if (
-					frontMatter["privateplot-id"] &&
-					normalizeHost(frontMatter["privateplot-host"]) === normalizeHost(this.settings.instanceHost)
-				) {
-					result = await this.apiRequest<ArticleResponse>({
-						method: "PATCH",
-						path: "/api/internal/article",
-						queryParams: { id: frontMatter["privateplot-id"] },
-						body: {
-							content: markdownContent,
-							title: frontMatter.title || defaultTitle,
-							summary: frontMatter.summary,
-						},
-					});
-				}
-				// Create new article
-				else {
-					result = await this.apiRequest<ArticleResponse>({
-						method: "PUT",
-						path: "/api/internal/article",
-						body: {
-							content: markdownContent,
-							title: frontMatter.title || defaultTitle,
-							summary: frontMatter.summary,
-							slug: frontMatter.slug,
-						},
-					});
-
-					if (result.success && result.data) {
-						frontMatter = {
-							...frontMatter,
-							"privateplot-id": result.data.id,
-							"privateplot-host": normalizeHost(this.settings.instanceHost),
-						};
-					}
-				}
-
-				if (!result.success) {
-					new Notice(`Failed to publish: ${result.error}`);
-					return;
-				}
-
-				// Update publish time
-				frontMatter["privateplot-last-published"] =
-					new Date().toISOString();
-
-				// Update frontmatter in file
-				let yamlContent = dump(frontMatter);
-
-				if (frontMatterIndent) {
-					yamlContent = yamlContent
-						.split("\n")
-						.map((line, index) => {
-							if (
-								line &&
-								index < yamlContent.split("\n").length - 1
-							) {
-								return frontMatterIndent + line;
-							}
-							return line;
-						})
-						.join("\n");
-				}
-
-				let updatedContent;
-				if (!frontMatterMatch) {
-					updatedContent = `---\n${yamlContent}---\n\n${markdownContent}`;
-				} else {
-					updatedContent = content.replace(
-						/^---\n[\s\S]*?\n---/,
-						`---\n${yamlContent}---`
-					);
-				}
-
-				await this.app.vault.modify(file, updatedContent);
-				new Notice(
-					`Successfully published ${frontMatter.title || defaultTitle
-					}`
-				);
+				await this.savePublication(file, note, {
+					id: savedId,
+					host: settings.instanceHost,
+					publishedAt: new Date().toISOString(),
+				});
 			} catch (error) {
-				new Notice(`Error publishing: ${error}`);
+				new Notice(`Published article ${savedId}, but could not save its metadata: ${error}`);
+				return;
 			}
-		} catch (error) {
-			new Notice(`Error: ${error}`);
-		}
+			new Notice(`Successfully published ${article.title}`);
+		});
 	}
 
-	/**
-	 * Deletes an article from PrivatePlot
-	 */
-	async deleteArticle(file: TFile) {
-		try {
-			// Check settings
-			if (!this.settings.instanceHost || !this.settings.authToken) {
-				new Notice("Please configure PrivatePlot settings first");
-				return;
-			}
-
-			// Read file content
-			const content = await this.app.vault.read(file);
-			const frontMatterMatch = content.match(/^---\n([\s\S]*?)\n---/);
-
-			if (!frontMatterMatch) {
-				new Notice("No frontmatter found in the file");
-				return;
-			}
-
-			let frontMatter: FrontMatter;
-			try {
-				frontMatter = load(frontMatterMatch[1]) as FrontMatter;
-			} catch (e) {
-				new Notice(`Error parsing frontmatter: ${e}`);
-				return;
-			}
-
-			if (!frontMatter["privateplot-id"]) {
-				new Notice(
-					"No article ID found in frontmatter. The file might not have been published yet"
-				);
-				return;
-			}
-
-			if (
-				normalizeHost(frontMatter["privateplot-host"]) !== normalizeHost(this.settings.instanceHost)
-			) {
-				new Notice(
-					"Article was published to a different host. Please use the correct host to delete it"
-				);
-				return;
-			}
-
-			// Ask for confirmation
-			const confirmed = await this.confirmDelete(
-				frontMatter.title || file.basename
-			);
-			if (!confirmed) {
+	public async deleteArticle(file: TFile) {
+		await this.withNote(file, async (note, settings) => {
+			if (!note.id) throw new Error("No article ID found in frontmatter");
+			if (!note.publishedId(settings.instanceHost)) throw new Error("Article was published to a different host");
+			if (!await this.confirmDelete(note.title || file.basename)) {
 				new Notice("Delete operation cancelled");
 				return;
 			}
-
-			// Show deleting notice
-			new Notice(`Deleting ${frontMatter.title || file.basename}...`);
-
-			try {
-				const result = await this.apiRequest({
-					method: "DELETE",
-					path: "/api/internal/article",
-					queryParams: { id: frontMatter["privateplot-id"] },
-				});
-
-				if (!result.success) {
-					if (result.status === 404) {
-						new Notice(
-							"Article not found on server. It might have been deleted already"
-						);
-					} else {
-						new Notice(`Failed to delete article: ${result.error}`);
-					}
-					return;
-				}
-
-				new Notice("Article deleted successfully");
-			} catch (error) {
-				new Notice(`Error deleting article: ${error}`);
+			const response = await this.requestArticle(settings, "DELETE", note.id);
+			if (response.status !== 204 && !isMissingArticle(response.status, response.text)) {
+				throw new Error(`Failed to delete (${response.status}): ${response.text}`);
 			}
-		} catch (error) {
-			new Notice(`Error: ${error}`);
-		}
+			await this.savePublication(file, note, null);
+			new Notice(response.status === 404 ? "Article was already absent on the server" : "Article deleted successfully");
+		});
 	}
 
 	/**
@@ -513,6 +234,7 @@ export default class PrivateplotPlugin extends Plugin {
 
 class ConfirmModal extends Modal {
 	private result: (value: boolean) => void;
+	private confirmed = false;
 	private title: string;
 	private message: string;
 	private confirmText: string;
@@ -544,7 +266,6 @@ class ConfirmModal extends Modal {
 		buttonContainer
 			.createEl("button", { text: "Cancel" })
 			.addEventListener("click", () => {
-				this.result(false);
 				this.close();
 			});
 
@@ -554,12 +275,13 @@ class ConfirmModal extends Modal {
 				text: this.confirmText,
 			})
 			.addEventListener("click", () => {
-				this.result(true);
+				this.confirmed = true;
 				this.close();
 			});
 	}
 
 	onClose() {
+		this.result(this.confirmed);
 		const { contentEl } = this;
 		contentEl.empty();
 	}

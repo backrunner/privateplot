@@ -1,6 +1,6 @@
 import esbuild from "esbuild";
 import process from "process";
-import builtins from "builtin-modules";
+import { builtinModules } from "node:module";
 
 const banner =
 `/*
@@ -11,7 +11,7 @@ if you want to view the source, please visit the github repository of this plugi
 
 const prod = (process.argv[2] === "production");
 
-const nodeBuiltins = builtins.map(mod => `node:${mod}`);
+const nodeBuiltins = builtinModules.filter(mod => !mod.startsWith("node:")).map(mod => `node:${mod}`);
 
 const context = await esbuild.context({
 	banner: {
@@ -33,7 +33,7 @@ const context = await esbuild.context({
 		"@lezer/common",
 		"@lezer/highlight",
 		"@lezer/lr",
-		...builtins,
+		...builtinModules,
 		...nodeBuiltins],
 	format: "cjs",
 	target: "es2018",
