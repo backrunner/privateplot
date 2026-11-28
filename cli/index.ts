@@ -20,10 +20,10 @@ program
   .action(async (path: string, options: { concurrency: string }) => {
     try {
       const settings = await loadSettings();
-      const concurrency = parseInt(options.concurrency, 10);
+      const concurrency = Number(options.concurrency);
 
-      if (isNaN(concurrency) || concurrency < 1) {
-        logger.error('Concurrency must be a positive number');
+      if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
+        logger.error('Concurrency must be a positive integer');
         process.exit(1);
       }
 
@@ -124,4 +124,4 @@ program
     }
   });
 
-program.parse();
+await program.parseAsync();

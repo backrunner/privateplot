@@ -1,6 +1,6 @@
-import { dump } from 'js-yaml';
+import { stringify } from 'yaml';
 import { writeFile } from 'node:fs/promises';
-import { CONFIG_FILE, loadSettings } from '../utils/config';
+import { readSettingsFile, getAuthToken, loadSettings } from '../utils/config';
 import { logger } from '../utils/logger';
 
 interface SettingsOptions {
@@ -10,7 +10,7 @@ interface SettingsOptions {
 
 export async function handleSettings(options: SettingsOptions) {
   try {
-    const settings = await loadSettings();
+    const { path, settings } = await readSettingsFile();
     let updated = false;
 
     if (options.host) {
@@ -24,12 +24,14 @@ export async function handleSettings(options: SettingsOptions) {
     }
 
     if (updated) {
-      await writeFile(CONFIG_FILE, dump(settings));
+      const encoded = path.endsWith('.json') ? JSON.stringify(settings, null, 2) + '\n' : stringify(settings);
+      await writeFile(path, encoded, { mode: 0o600 });
       logger.success('Settings updated successfully');
     } else {
+      const effective = await loadSettings();
       logger.settingsHeader();
-      logger.settings('Instance Host', settings.instanceHost || 'Not set');
-      logger.settings('Auth Token', settings.internalAuthToken ? '********' : 'Not set');
+      logger.settings('Instance Host', effective.instanceHost || 'Not set');
+      logger.settings('Auth Token', await getAuthToken(effective) ? '********' : 'Not set');
       logger.settingsFooter();
     }
   } catch (error) {

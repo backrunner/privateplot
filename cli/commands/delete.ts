@@ -1,14 +1,14 @@
-import { load } from 'js-yaml';
+import * as yaml from 'yaml';
 import { readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
-import type { Settings, FrontMatter } from '../types';
+import type { Settings } from '../types';
 import { getAuthToken } from '../utils/config';
 import { logger } from '../utils/logger';
-import { isMarkdownFile } from '../utils/files';
+import { editMarkdownFile, isMarkdownFile } from '../utils/files';
 import { apiRequest } from '../utils/api';
-import { normalizeHost } from '../utils/host';
+import { isMissingArticle, readNote } from '../../shared/publishing';
 
-async function askForConfirmation(title: string, path: string): Promise<boolean> {
+async function askForConfirmation(title: string, path: string, id: string): Promise<boolean> {
   const rl = createInterface({
     input: process.stdin,
     output: process.stdout
@@ -17,13 +17,14 @@ async function askForConfirmation(title: string, path: string): Promise<boolean>
   logger.deleteConfirm();
   logger.articleInfo('Title', title);
   logger.articleInfo('Path', path);
-  logger.articleInfo('ID', 'will be permanently deleted');
+  logger.articleInfo('ID', id);
   logger.deletePrompt();
 
   return new Promise(resolve => {
+    rl.once('close', () => resolve(false));
     rl.question('', answer => {
-      rl.close();
       resolve(answer.toLowerCase() === 'y');
+      rl.close();
     });
   });
 }
@@ -36,45 +37,17 @@ export async function deleteArticle(filePath: string, settings: Settings) {
   }
 
   const content = await readFile(filePath, 'utf-8');
-  const frontMatterMatch = content.match(/^---\n([\s\S]*?)\n---/);
-
-  if (!frontMatterMatch) {
-    logger.error('No frontmatter found in the file');
-    process.exit(1);
+  const note = readNote(content, yaml);
+  if (!note.id) throw new Error('No article ID found in frontmatter');
+  if (!settings.instanceHost || !note.publishedId(settings.instanceHost)) {
+    throw new Error('Article belongs to a different host. Use its configured instance to delete it.');
   }
-
-  let frontMatter: FrontMatter;
-  try {
-    frontMatter = load(frontMatterMatch[1]) as FrontMatter;
-  } catch (e) {
-    logger.error(`Error parsing frontmatter: ${e}`);
-    process.exit(1);
-  }
-
-  if (!frontMatter['privateplot-id']) {
-    logger.error('No article ID found in frontmatter. The file might not have been published yet');
-    process.exit(1);
-  }
-
-  if (normalizeHost(frontMatter['privateplot-host']) !== normalizeHost(settings.instanceHost)) {
-    logger.error('Article was published to a different host. Please use the correct host to delete it');
-    process.exit(1);
-  }
-
-  const authToken = await getAuthToken(settings);
-  if (!authToken) {
-    logger.error('No auth token found. Please set it using `privateplot settings --token <token>` or INTERNAL_AUTH_TOKEN environment variable');
-    process.exit(1);
-  }
-
-  if (!settings.instanceHost) {
-    logger.error('No instance host configured. Please set it using `privateplot settings --host <host>` or PRIVATEPLOT_HOST environment variable');
-    process.exit(1);
-  }
+  if (!await getAuthToken(settings)) throw new Error('Set the internal auth token before deleting');
 
   const confirmed = await askForConfirmation(
-    frontMatter.title || 'Untitled',
-    filePath
+    note.title || 'Untitled',
+    filePath,
+    note.id
   );
 
   if (!confirmed) {
@@ -82,27 +55,20 @@ export async function deleteArticle(filePath: string, settings: Settings) {
     return;
   }
 
-  try {
-    logger.articleAction('Deleting', frontMatter.title || 'Untitled');
-
-    const result = await apiRequest(settings, {
-      method: 'DELETE',
-      path: '/api/internal/article',
-      queryParams: { id: frontMatter['privateplot-id'] }
-    });
-
-    if (!result.success) {
-      if (result.status === 404) {
-        logger.warning('Article not found on server. It might have been deleted already');
-      } else {
-        logger.error(`Failed to delete article: ${result.error}`);
-        process.exit(1);
-      }
-    } else {
-      logger.success('Article deleted successfully');
-    }
-  } catch (error) {
-    logger.error(`Error deleting article: ${error}`);
-    process.exit(1);
+  logger.articleAction('Deleting', note.title || 'Untitled');
+  const result = await apiRequest(settings, {
+    method: 'DELETE',
+    path: '/api/internal/article',
+    queryParams: { id: note.id },
+  });
+  if (result.status !== 204 && !isMissingArticle(result.status, result.error)) {
+    throw new Error(result.error || 'Unexpected response to delete request');
   }
+
+  await editMarkdownFile(filePath, source => {
+    const latest = readNote(source, yaml);
+    return latest.id === note.id && latest.host === note.host ? latest.withPublication(null) : source;
+  });
+  if (result.status === 404) logger.warning('Article was already absent on the server');
+  else logger.success('Article deleted successfully');
 }

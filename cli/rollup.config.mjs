@@ -1,4 +1,4 @@
-import { babel } from '@rollup/plugin-babel';
+import typescript from '@rollup/plugin-typescript';
 import { nodeResolve } from '@rollup/plugin-node-resolve';
 import json from '@rollup/plugin-json';
 import * as fs from 'node:fs';
@@ -22,10 +22,6 @@ export default {
       modulesOnly: true,
     }),
     json(),
-    babel({
-      exclude: ['node_modules/**', './history/**'],
-      babelHelpers: 'bundled',
-      extensions,
-    }),
+    typescript(),
   ],
 };

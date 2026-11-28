@@ -2,7 +2,7 @@ import chalk from 'chalk';
 import Table from 'cli-table3';
 
 import type { Settings } from '../types';
-import { getAuthToken } from '../utils/config';
+import { apiRequest } from '../utils/api';
 import { logger } from '../utils/logger';
 
 interface ArticlesResponse {
@@ -16,51 +16,11 @@ interface ArticlesResponse {
 }
 
 export async function listArticles(settings: Settings) {
-  const authToken = await getAuthToken(settings);
-  if (!authToken) {
-    logger.error('No auth token found. Please set it using `privateplot settings --token <token>` or INTERNAL_AUTH_TOKEN environment variable');
-    process.exit(1);
-  }
-
-  if (!settings.instanceHost) {
-    logger.error('No instance host configured. Please set it using `privateplot settings --host <host>` or PRIVATEPLOT_HOST environment variable');
-    process.exit(1);
-  }
-
-  const protocol = settings.instanceHost === 'localhost' || settings.instanceHost.startsWith('localhost:') ? 'http' : 'https';
-  const baseUrl = `${protocol}://${settings.instanceHost}/api/internal/articles`;
-
   try {
     logger.info('Fetching articles...');
-
-    const response = await fetch(baseUrl, {
-      headers: {
-        'X-Internal-Auth-Token': authToken,
-      }
-    });
-
-    if (!response.ok) {
-      const error = await response.text();
-      let errorMessage = `HTTP ${response.status}`;
-
-      if (response.statusText) {
-        errorMessage += ` (${response.statusText})`;
-      }
-
-      try {
-        // Try to parse error as JSON for structured error messages
-        const errorJson = JSON.parse(error);
-        errorMessage += `: ${errorJson.message || errorJson.error || error}`;
-      } catch {
-        // If not JSON, use raw error text
-        errorMessage += `: ${error}`;
-      }
-
-      logger.error(`Failed to fetch articles - ${errorMessage}`);
-      process.exit(1);
-    }
-
-    const data = await response.json() as ArticlesResponse;
+    const result = await apiRequest<ArticlesResponse>(settings, { path: '/api/internal/articles' });
+    if (!result.success || !result.data) throw new Error(result.error || 'Invalid articles response');
+    const data = result.data;
     const articles = data.articles;
 
     if (articles.length === 0) {
@@ -79,7 +39,7 @@ export async function listArticles(settings: Settings) {
       wordWrap: true,
     });
 
-    articles.forEach((article: any) => {
+    articles.forEach((article) => {
       table.push([
         article.id || 'N/A',
         article.title,

@@ -1,21 +1,7 @@
 import type { Settings } from '../types';
 import { getAuthToken } from './config';
 import { logger } from './logger';
-import { normalizeHost } from './host';
-
-/**
- * Ensures a URL has the correct protocol prefix
- * @param host - The host string
- * @returns URL with correct protocol
- */
-export function getBaseUrl(host: string): string {
-  // Remove any existing protocol and trailing slashes
-  const cleanHost = normalizeHost(host);
-
-  // Add appropriate protocol
-  const protocol = cleanHost === 'localhost' || cleanHost.startsWith('localhost:') ? 'http' : 'https';
-  return `${protocol}://${cleanHost}`;
-}
+import { getBaseUrl } from '../../shared/host';
 
 /**
  * Options for API requests
@@ -78,6 +64,7 @@ export async function apiRequest<T = any>(
   const requestOptions: RequestInit = {
     method: options.method || 'GET',
     headers,
+    redirect: options.requireAuth === false ? 'follow' : 'error',
   };
 
   // Add body if provided
@@ -102,21 +89,12 @@ export async function apiRequest<T = any>(
       };
     }
 
-    // Parse JSON response if content exists
-    let data: T | undefined;
+    if (status === 204) return { success: true, status };
     const contentType = response.headers.get('content-type');
-    if (contentType && contentType.includes('application/json')) {
-      const text = await response.text();
-      if (text) {
-        data = JSON.parse(text) as T;
-      }
+    if (!contentType?.includes('application/json')) {
+      return { success: false, error: 'Expected a JSON response from the PrivatePlot API', status };
     }
-
-    return {
-      success: true,
-      data,
-      status
-    };
+    return { success: true, data: await response.json() as T, status };
   } catch (error) {
     logger.error(`Network error: ${String(error)}`);
     return {

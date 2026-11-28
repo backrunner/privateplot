@@ -1,201 +1,85 @@
-import { load, dump } from 'js-yaml';
-import { readFile, writeFile } from 'node:fs/promises';
-import type { Settings, FrontMatter, ArticleResponse, PublishStats, FailedArticle, PublishOptions } from '../types';
+import * as yaml from 'yaml';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { basename, extname } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { Settings, ArticleResponse, PublishStats, FailedArticle, PublishOptions } from '../types';
 import { logger } from '../utils/logger';
-import { isMarkdownFile, isDirectory, findMarkdownFiles, hasFileChanged } from '../utils/files';
+import { editMarkdownFile, isMarkdownFile, isDirectory, findMarkdownFiles } from '../utils/files';
 import { apiRequest } from '../utils/api';
-import { normalizeHost } from '../utils/host';
+import { getAuthToken } from '../utils/config';
+import { getBaseUrl } from '../../shared/host';
+import { isMissingArticle, readNote } from '../../shared/publishing';
 
-const MAX_RETRIES = 2;
-const RETRY_DELAY = 1000; // 1 second
-const DEFAULT_CONCURRENCY = 10;
+const MAX_ATTEMPTS = 3;
 
-async function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
+type PublishResult = { status: 'published' | 'skipped' } | {
+  status: 'failed';
+  article: FailedArticle;
+  canRetry: boolean;
+};
 
-async function askForRetry(): Promise<boolean> {
-  const { default: inquirer } = await import('inquirer');
-  const { retry } = await inquirer.prompt([{
-    type: 'confirm',
-    name: 'retry',
-    message: 'Would you like to retry publishing the failed articles? (y/N)',
-    default: false
-  }]);
-
-  return retry;
-}
-
-/**
- * Controls concurrent execution of async tasks with a maximum limit
- * @class ConcurrencyController
- */
-export class ConcurrencyController {
-  private running: number = 0;
-  private readonly queue: (() => Promise<void>)[] = [];
-
-  public constructor(private readonly maxConcurrency: number) {}
-
-  /**
-   * Adds a task to be executed, respecting the concurrency limit
-   * @param task - The async task to be executed
-   * @returns Promise that resolves when the task completes
-   */
-  public async add(task: () => Promise<void>): Promise<void> {
-    if (this.running >= this.maxConcurrency) {
-      await new Promise<void>(resolve => {
-        this.queue.push(async () => {
-          await task();
-          resolve();
-        });
-      });
-    } else {
-      this.running++;
-      try {
-        await task();
-      } finally {
-        this.running--;
-        if (this.queue.length > 0) {
-          const nextTask = this.queue.shift()!;
-          void this.add(nextTask);
-        }
-      }
-    }
-  }
-}
-
-async function publishSingleArticle(filePath: string, settings: Settings, retryCount = 0): Promise<{ success: boolean; error?: string; auth_error?: boolean }> {
-  const content = await readFile(filePath, 'utf-8');
-  const frontMatterMatch = content.match(/^---\n([\s\S]*?)\n---/);
-
-  // Get filename without extension as default title
-  const fileName = filePath.split(/[/\\]/).pop() || '';
-  const fileNameWithoutExt = fileName.replace(/\.[^.]+$/, '');
-  // Convert kebab-case or snake_case to Title Case
-  const defaultTitle = fileNameWithoutExt
-    .replace(/[-_]/g, ' ')
-    .replace(/\b\w/g, (char: string) => char.toUpperCase());
-
-  let frontMatter: FrontMatter = {};
-  let markdownContent = content;
-  let frontMatterIndent = '';
-
-  if (frontMatterMatch) {
-    try {
-      frontMatter = load(frontMatterMatch[1]) as FrontMatter;
-      markdownContent = content.slice(frontMatterMatch[0].length).trim();
-
-      const indentMatch = frontMatterMatch[1].match(/^( +)/m);
-      if (indentMatch) {
-        frontMatterIndent = indentMatch[1];
-      }
-    } catch (e) {
-      return { success: false, error: `Error parsing frontmatter: ${e}` };
-    }
-  }
-
-  // Check if file has changed
-  if (frontMatter['privateplot-last-published']) {
-    const hasChanged = await hasFileChanged(filePath, frontMatter['privateplot-last-published']);
-    if (!hasChanged) {
-      logger.skipped(frontMatter.title || defaultTitle, 'no changes since last publish');
-      return { success: true };
-    }
-  }
+async function publishSingleArticle(path: string, settings: Settings, host: string): Promise<PublishResult> {
+  let title = basename(path, extname(path));
+  let attempts = 0;
+  let savedId: string | undefined;
+  const failed = (error: string, canRetry: boolean): PublishResult => ({
+    status: 'failed', canRetry, article: { path, title, error, attempts },
+  });
 
   try {
-    // Compare normalized hosts instead of direct comparison
-    const normalizedFrontMatterHost = normalizeHost(frontMatter['privateplot-host']);
-    const normalizedSettingsHost = normalizeHost(settings.instanceHost);
+    const note = readNote(await readFile(path, 'utf8'), yaml);
+    const article = note.article(title);
+    title = article.title;
+    const id = note.publishedId(host);
+    const hash = createHash('sha256').update(JSON.stringify(article)).digest('hex');
+    if (note.draft || (id && note.hash === hash)) {
+      logger.skipped(title, note.draft ? 'draft' : 'no changes since last publish');
+      return { status: 'skipped' };
+    }
 
-    if (frontMatter['privateplot-id'] && normalizedFrontMatterHost === normalizedSettingsHost) {
-      logger.articleAction('Updating', frontMatter.title || defaultTitle);
-
+    let updateId = id;
+    for (;;) {
+      attempts++;
+      logger.articleAction(updateId ? 'Updating' : 'Publishing', title);
       const result = await apiRequest<ArticleResponse>(settings, {
-        method: 'PATCH',
+        method: updateId ? 'PATCH' : 'PUT',
         path: '/api/internal/article',
-        queryParams: { id: frontMatter['privateplot-id'] },
-        body: {
-          content: markdownContent,
-          title: frontMatter.title || defaultTitle,
-          summary: frontMatter.summary,
-        }
+        queryParams: updateId ? { id: updateId } : undefined,
+        body: article,
       });
-
-      if (!result.success) {
-        if (retryCount < MAX_RETRIES) {
-          logger.retry(frontMatter.title || defaultTitle, retryCount + 2);
-          await sleep(RETRY_DELAY);
-          return publishSingleArticle(filePath, settings, retryCount + 1);
+      if (result.success) {
+        if (typeof result.data?.id !== 'string' || !result.data.id) {
+          return failed('The server did not return an article ID. Check the instance before retrying.', false);
         }
-
-        // Check if error is auth related
-        const isAuthError = result.status === 401 || result.status === 403;
-        return { success: false, error: result.error, auth_error: isAuthError };
+        savedId = result.data.id;
+        break;
       }
-    } else {
-      logger.articleAction('Publishing', frontMatter.title || defaultTitle);
-
-      const result = await apiRequest<ArticleResponse>(settings, {
-        method: 'PUT',
-        path: '/api/internal/article',
-        body: {
-          content: markdownContent,
-          title: frontMatter.title || defaultTitle,
-          summary: frontMatter.summary,
-          slug: frontMatter.slug,
-        }
-      });
-
-      if (!result.success) {
-        if (retryCount < MAX_RETRIES) {
-          logger.retry(frontMatter.title || defaultTitle, retryCount + 2);
-          await sleep(RETRY_DELAY);
-          return publishSingleArticle(filePath, settings, retryCount + 1);
-        }
-
-        // Check if error is auth related
-        const isAuthError = result.status === 401 || result.status === 403;
-        return { success: false, error: result.error, auth_error: isAuthError };
+      if (updateId && isMissingArticle(result.status, result.error)) {
+        // Notes deleted with older clients still carry the old ID.
+        updateId = undefined;
+        continue;
       }
-
-      frontMatter = {
-        ...frontMatter,
-        'privateplot-id': result.data?.id,
-        'privateplot-host': normalizeHost(settings.instanceHost),
-      };
+      const transient = !result.status || result.status === 429 || result.status >= 500;
+      if (!updateId || !transient || attempts >= MAX_ATTEMPTS) {
+        return failed(result.error || 'Request failed', result.status !== 401 && result.status !== 403);
+      }
+      logger.retry(title, attempts + 1);
+      await delay(1000);
     }
 
-    // Update publish time
-    frontMatter['privateplot-last-published'] = new Date().toISOString();
-
-    let yamlContent = dump(frontMatter);
-
-    if (frontMatterIndent) {
-      yamlContent = yamlContent.split('\n').map((line, index) => {
-        if (line && index < yamlContent.split('\n').length - 1) {
-          return frontMatterIndent + line;
-        }
-        return line;
-      }).join('\n');
-    }
-
-    if (!frontMatterMatch) {
-      const updatedContent = `---\n${yamlContent}---\n\n${markdownContent}`;
-      await writeFile(filePath, updatedContent);
-    } else {
-      const updatedContent = content.replace(/^---\n[\s\S]*?\n---/, `---\n${yamlContent}---`);
-      await writeFile(filePath, updatedContent);
-    }
-
-    return { success: true };
+    // An editor may have changed the note while the request was in flight.
+    const publication = { id: savedId, host, publishedAt: new Date().toISOString(), hash };
+    await editMarkdownFile(path, source => {
+      const latest = readNote(source, yaml);
+      if (latest.id !== note.id || latest.host !== note.host) throw new Error('The publication metadata changed');
+      return latest.withPublication(publication);
+    });
+    return { status: 'published' };
   } catch (error) {
-    if (retryCount < MAX_RETRIES) {
-      logger.retry(frontMatter.title || defaultTitle, retryCount + 2);
-      await sleep(RETRY_DELAY);
-      return publishSingleArticle(filePath, settings, retryCount + 1);
-    }
-    return { success: false, error: String(error) };
+    return savedId
+      ? failed(`Article ${savedId} was published, but its local metadata could not be saved: ${error}`, false)
+      : failed(String(error), true);
   }
 }
 
@@ -211,7 +95,7 @@ async function askForConfirmation(files: string[], basePath: string): Promise<bo
   logger.info('Found publishable markdown files:');
   preview.forEach(file => {
     const normalizedFile = file.replace(/\\/g, '/');
-    const relativePath = normalizedFile.startsWith(normalizedBasePath)
+    const relativePath = normalizedFile !== normalizedBasePath && normalizedFile.startsWith(normalizedBasePath)
       ? normalizedFile.slice(normalizedBasePath.length).replace(/^\/+/, '')
       : normalizedFile;
     logger.info(`- ${relativePath}`);
@@ -233,174 +117,70 @@ async function askForConfirmation(files: string[], basePath: string): Promise<bo
   return confirm ? true : false;
 }
 
-export async function publishArticle(path: string, settings: Settings, options: PublishOptions = {}) {
-  const concurrency = options.concurrency || DEFAULT_CONCURRENCY;
-  const controller = new ConcurrencyController(concurrency);
-
-  // Check if path exists
-  const isDir = await isDirectory(path);
-  const isMd = await isMarkdownFile(path);
-
-  if (!isDir && !isMd) {
-    logger.error(`Invalid path: ${path} - must be a markdown file or directory`);
-    process.exit(1);
-  }
-
-  // Get all files to process
-  const allFiles = isDir ? await findMarkdownFiles(path) : [path];
-
-  if (allFiles.length === 0) {
-    logger.warning('No markdown files found');
-    return;
-  }
-
-  // Filter out draft files
-  const nonDraftFiles: string[] = [];
-  const draftFiles: string[] = [];
-
-  for (const file of allFiles) {
-    const content = await readFile(file, 'utf-8');
-    const frontMatterMatch = content.match(/^---\n([\s\S]*?)\n---/);
-
-    if (frontMatterMatch) {
-      try {
-        const frontMatter = load(frontMatterMatch[1]) as FrontMatter;
-        if (frontMatter.draft === true) {
-          draftFiles.push(file);
-        } else {
-          nonDraftFiles.push(file);
-        }
-      } catch (e) {
-        // If we can't parse frontmatter, include the file anyway
-        nonDraftFiles.push(file);
+async function publishBatch(files: string[], concurrency: number, settings: Settings, host: string) {
+  const stats: PublishStats = { total: files.length, published: 0, skipped: 0, failed: 0 };
+  const failures: FailedArticle[] = [];
+  const retry: string[] = [];
+  const pending = files.values();
+  const worker = async () => {
+    for (const file of pending) {
+      const result = await publishSingleArticle(file, settings, host);
+      stats[result.status]++;
+      if (result.status === 'failed') {
+        failures.push(result.article);
+        if (result.canRetry) retry.push(file);
       }
-    } else {
-      // No frontmatter, include the file
-      nonDraftFiles.push(file);
+      logger.progress(stats.published + stats.skipped + stats.failed, stats.total);
+    }
+  };
+  logger.publishStart(files.length);
+  await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, worker));
+  logger.publishEnd(stats);
+  logger.failedArticles(failures);
+  return { failed: failures.length, retry };
+}
+
+export async function publishArticle(path: string, settings: Settings, options: PublishOptions = {}) {
+  const concurrency = options.concurrency ?? 10;
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error('Concurrency must be a positive integer');
+  const isDir = await isDirectory(path);
+  if (!isDir && !await isMarkdownFile(path)) throw new Error(`Expected a Markdown file or directory at ${path}`);
+  const files = isDir ? await findMarkdownFiles(path) : [path];
+  const publishable: string[] = [];
+  let invalid = 0;
+  for (const file of files) {
+    try {
+      const note = readNote(await readFile(file, 'utf8'), yaml);
+      if (note.draft) logger.skipped(file, 'draft');
+      else publishable.push(file);
+    } catch (error) {
+      logger.error(`${file}: ${error}`);
+      invalid++;
     }
   }
-
-  if (draftFiles.length > 0) {
-    logger.info(`Skipping ${draftFiles.length} draft files`);
-  }
-
-  if (nonDraftFiles.length === 0) {
-    logger.warning('No publishable files found (all are drafts)');
+  if (invalid) process.exitCode = 1;
+  if (!publishable.length) {
+    logger.info('No publishable Markdown files found');
     return;
   }
-
-  // Ask for confirmation before publishing
-  const confirmed = await askForConfirmation(nonDraftFiles, path);
-  if (!confirmed) {
+  if (!settings.instanceHost || !await getAuthToken(settings)) throw new Error('Set the instance host and auth token before publishing');
+  if (!await askForConfirmation(publishable, path)) {
     logger.info('Publishing cancelled');
     return;
   }
 
-  // Initialize statistics
-  const stats: PublishStats = {
-    total: nonDraftFiles.length,
-    published: 0,
-    skipped: 0,
-    failed: 0,
-  };
-
-  // Track failed articles
-  const failedArticles: FailedArticle[] = [];
-  const authFailedArticles: FailedArticle[] = [];
-
-  logger.publishStart(nonDraftFiles.length);
-  let completed = 0;
-
-  // Create all publish tasks
-  const tasks = nonDraftFiles.map(file => async () => {
-    const result = await publishSingleArticle(file, settings);
-
-    if (result.success) {
-      stats.published++;
-    } else {
-      stats.failed++;
-      const content = await readFile(file, 'utf-8');
-      const frontMatterMatch = content.match(/^---\n([\s\S]*?)\n---/);
-
-      // Get filename without extension as default title
-      const fileName = file.split(/[/\\]/).pop() || '';
-      const fileNameWithoutExt = fileName.replace(/\.[^.]+$/, '');
-      // Convert kebab-case or snake_case to Title Case
-      const defaultTitle = fileNameWithoutExt
-        .replace(/[-_]/g, ' ')
-        .replace(/\b\w/g, (char: string) => char.toUpperCase());
-
-      let title = defaultTitle;
-
-      if (frontMatterMatch) {
-        try {
-          const frontMatter = load(frontMatterMatch[1]) as FrontMatter;
-          title = frontMatter.title || defaultTitle;
-        } catch { } // Ignore parsing errors
-      }
-
-      const failedArticle = {
-        path: file,
-        title,
-        error: result.error || 'Unknown error',
-        retries: MAX_RETRIES + 1,
-      };
-
-      if (result.auth_error) {
-        authFailedArticles.push(failedArticle);
-      } else {
-        failedArticles.push(failedArticle);
-      }
-    }
-
-    completed++;
-    logger.progress(completed, nonDraftFiles.length);
-  });
-
-  // Execute all tasks concurrently
-  await Promise.all(tasks.map(task => controller.add(task)));
-
-  logger.publishEnd(stats);
-
-  // Show auth-related failures first, as they need to be fixed before retrying
-  if (authFailedArticles.length > 0) {
-    logger.failedArticles(authFailedArticles);
-    logger.warning('Please fix authentication issues before retrying these articles');
-  }
-
-  // If there are non-auth-related failed articles, show the list and ask for retry
-  if (failedArticles.length > 0) {
-    logger.failedArticles(failedArticles);
-
-    const shouldRetry = await askForRetry();
-    if (shouldRetry) {
-      // Reset statistics
-      stats.total = failedArticles.length;
-      stats.published = 0;
-      stats.skipped = 0;
-      stats.failed = 0;
-
-      logger.publishStart(failedArticles.length);
-      completed = 0;
-
-      // Retry failed articles
-      const retryTasks = failedArticles.map(({ path }) => async () => {
-        const result = await publishSingleArticle(path, settings);
-
-        if (result.success) {
-          stats.published++;
-        } else {
-          stats.failed++;
-        }
-
-        completed++;
-        logger.progress(completed, failedArticles.length);
-      });
-
-      // Execute retry tasks concurrently
-      await Promise.all(retryTasks.map(task => controller.add(task)));
-
-      logger.publishEnd(stats);
+  const host = getBaseUrl(settings.instanceHost);
+  const batch = await publishBatch(publishable, concurrency, settings, host);
+  let failed = batch.failed;
+  if (batch.retry.length) {
+    const { default: inquirer } = await import('inquirer');
+    const { retry } = await inquirer.prompt([{
+      type: 'confirm', name: 'retry', message: 'Retry publishing the failed articles?', default: false,
+    }]);
+    if (retry) {
+      const retried = await publishBatch(batch.retry, concurrency, settings, host);
+      failed += retried.failed - batch.retry.length;
     }
   }
+  if (failed) process.exitCode = 1;
 }

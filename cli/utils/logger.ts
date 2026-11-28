@@ -112,7 +112,7 @@ export const logger = {
       console.log(`${chalk.dim('│')} ${chalk.bold(article.title)}`);
       console.log(`${chalk.dim('│')} ${chalk.dim('Path:')} ${chalk.gray(article.path)}`);
       console.log(`${chalk.dim('│')} ${chalk.dim('Error:')} ${chalk.red(article.error)}`);
-      console.log(`${chalk.dim('│')} ${chalk.dim('Retries:')} ${chalk.yellow(article.retries)}`);
+      console.log(`${chalk.dim('│')} ${chalk.dim('Attempts:')} ${chalk.yellow(article.attempts)}`);
     });
 
     console.log(chalk.dim('└'));

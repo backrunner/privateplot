@@ -12,29 +12,30 @@
     "privateplot": "./bin/cli.js"
   },
   "scripts": {
-    "build": "rollup -c --configPlugin @rollup/plugin-typescript",
-    "watch": "rollup -c --configPlugin @rollup/plugin-typescript -w"
+    "build": "rollup -c",
+    "watch": "rollup -cw",
+    "test": "npm run build && node --test tests/publishing.test.mjs",
+    "prepack": "npm run build"
   },
   "dependencies": {
-    "@rollup/plugin-typescript": "^12.1.2",
-    "chalk": "^5.4.1",
+    "chalk": "^6.0.1",
     "cli-table3": "^0.6.5",
-    "commander": "^13.1.0",
-    "dotenv": "^16.4.7",
+    "commander": "^15.1.0",
+    "dotenv": "^18.0.10",
     "figures": "^6.1.0",
-    "inquirer": "^12.4.2",
-    "js-yaml": "^4.1.0"
+    "inquirer": "^14.3.1",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@babel/core": "^7.26.9",
-    "@babel/preset-env": "^7.26.9",
-    "@babel/preset-typescript": "^7.26.0",
-    "@rollup/plugin-babel": "^6.0.4",
     "@rollup/plugin-json": "^6.1.0",
-    "@rollup/plugin-node-resolve": "^16.0.0",
-    "@types/figures": "^3.0.3",
-    "@types/inquirer": "^9.0.7",
-    "@types/js-yaml": "^4.0.9",
-    "rollup": "^4.34.8"
+    "@rollup/plugin-node-resolve": "^16.0.3",
+    "@rollup/plugin-typescript": "^12.3.1",
+    "@types/node": "^26.6.11",
+    "rollup": "^4.68.9",
+    "tslib": "^2.9.1",
+    "typescript": "^6.0.3"
+  },
+  "engines": {
+    "node": ">=22.23.4"
   }
 }

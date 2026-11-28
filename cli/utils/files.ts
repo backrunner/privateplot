@@ -1,5 +1,24 @@
-import { readdir, stat } from 'node:fs/promises';
-import { join, extname } from 'node:path';
+import { constants } from 'node:fs';
+import { copyFile, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { dirname, join, extname } from 'node:path';
+
+/** Keep the original note intact if writing its publication metadata fails. */
+export async function editMarkdownFile(path: string, edit: (source: string) => string): Promise<void> {
+  const target = await realpath(path);
+  const source = await readFile(target, 'utf8');
+  const updated = edit(source);
+  if (updated === source) return;
+  const temporary = join(dirname(target), `.privateplot-${randomUUID()}.tmp`);
+  await copyFile(target, temporary, constants.COPYFILE_EXCL);
+  try {
+    await writeFile(temporary, updated);
+    if (await readFile(target, 'utf8') !== source) throw new Error('The note changed while saving publication metadata');
+    await rename(temporary, target);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
 
 export async function isMarkdownFile(filePath: string): Promise<boolean> {
   try {
@@ -41,16 +60,4 @@ export async function findMarkdownFiles(directory: string): Promise<string[]> {
 
   await scan(directory);
   return files;
-}
-
-export async function hasFileChanged(filePath: string, lastPublished: string | undefined): Promise<boolean> {
-  if (!lastPublished) return true;
-
-  try {
-    const { mtime } = await stat(filePath);
-    const lastPublishedDate = new Date(lastPublished);
-    return mtime > lastPublishedDate;
-  } catch {
-    return true;
-  }
 }
