@@ -1,12 +1,13 @@
+import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
 import { RSSService } from '../services/RSSService';
-import { useConstsWithRuntime } from '../consts';
+import { getSiteConfig } from '../consts';
 
-export const GET: APIRoute = async ({ site, locals }) => {
-  const env = useConstsWithRuntime(locals.runtime);
-	const rssService = RSSService.getInstance({
-    ...env,
-    DB: locals.runtime.env.DB,
+export const GET: APIRoute = async ({ site }) => {
+  const settings = getSiteConfig(env);
+	const rssService = new RSSService({
+    ...settings,
+    DB: env.DB,
   });
 	return await rssService.generateFeed(site!);
 }

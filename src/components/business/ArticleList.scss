@@ -1,0 +1,36 @@
+article-feed {
+  display: block;
+}
+
+.article-list {
+  width: 100%;
+  margin: 1.25rem auto 0 auto;
+}
+
+.article-list__container {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+
+  @media (max-width: 540px) {
+    gap: 1rem;
+  }
+}
+
+.article-list__pagination {
+  display: flex;
+  justify-content: center;
+  gap: 0.75rem;
+  padding-top: 2rem;
+
+  &:empty {
+    display: none;
+  }
+}
+
+.article-list__status {
+  margin: 1rem 0 0;
+  text-align: center;
+  color: var(--text-60);
+  font-size: 0.875rem;
+}

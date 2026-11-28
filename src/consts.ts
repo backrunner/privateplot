@@ -18,25 +18,13 @@ export const AVATAR_URL = 'https://images.backrunner.blog/avatar.png';
  * @param env The environment variables object
  * @returns The value from environment variables or default value
  */
-function getConstValue<T>(key: keyof Omit<Env, 'DB'>, defaultValue: T, env?: Env): T {
-  if (!env) {
-    return defaultValue;
+function getConstValue<T>(key: string, defaultValue: T, env: object): T {
+  const envValue: unknown = Reflect.get(env, key);
+
+  if (typeof defaultValue === 'boolean' && typeof envValue === 'string') {
+    return (envValue.toLowerCase() === 'true') as T;
   }
-
-  const envValue = env[key];
-
-  if (envValue === undefined) {
-    return defaultValue;
-  }
-
-  // Type conversion based on default value type
-  if (typeof defaultValue === 'string' && typeof envValue === 'string') {
-    return (envValue.toLowerCase() === 'true') as unknown as T;
-  } else if (typeof defaultValue === 'number' && typeof envValue === 'string') {
-    return Number(envValue) as unknown as T;
-  }
-
-  return envValue as unknown as T;
+  return typeof envValue === typeof defaultValue ? envValue as T : defaultValue;
 }
 
 /**
@@ -56,16 +44,10 @@ export interface RuntimeConsts {
 
 /**
  * Get constants with potential runtime overrides from environment variables
- * Works with both Astro.locals.runtime and context.locals.runtime
- *
- * @param runtime The runtime object from either Astro.locals.runtime or context.locals.runtime
+ * @param env The Cloudflare environment bindings
  * @returns Constants with potential runtime overrides
  */
-export function useConstsWithRuntime(
-  runtime: { env: Env } | undefined
-): RuntimeConsts {
-  const env = runtime?.env;
-
+export function getSiteConfig(env: object): RuntimeConsts {
   return {
     SITE_TITLE: getConstValue('SITE_TITLE', SITE_TITLE, env),
     SITE_DESCRIPTION: getConstValue('SITE_DESCRIPTION', SITE_DESCRIPTION, env),

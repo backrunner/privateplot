@@ -1,40 +1,29 @@
 ---
-import { ArticleList } from '../components/business/ArticleList';
+import { env } from 'cloudflare:workers';
+import ArticleList from '../components/business/ArticleList.astro';
+import { readArticleCursor, readArticlePage } from '../utils/articlePage';
 import { ArticleService } from '../services/ArticleService';
-import { useConstsWithRuntime } from '../consts';
+import { getSiteConfig } from '../consts';
 
 import Page from '../components/layout/Page.astro';
 import { getDateOptionsFromCf } from '../utils/date';
 
-const { SITE_TITLE, SITE_DESCRIPTION, SITE_KEYWORDS } = useConstsWithRuntime(Astro.locals.runtime);
+const { SITE_TITLE, SITE_DESCRIPTION, SITE_KEYWORDS } = getSiteConfig(env);
 
-const ITEMS_PER_PAGE = 10;
-const articleService = new ArticleService(Astro.locals.runtime.env.DB);
-const articles = await articleService.listMetadata();
-const sortedArticles = articles.sort((a, b) =>
-  new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime()
-);
+const page = readArticlePage(Astro.url);
+const articleService = new ArticleService(env.DB);
+const { items, hasMore } = await articleService.listPage(page, { before: readArticleCursor(Astro.url) });
 
-const initialArticles = sortedArticles.slice(0, ITEMS_PER_PAGE).map(({ id, title, summary, createdDate, updatedDate, slug }) => ({
-  id,
-  title,
-  summary,
-  createdDate,
-  updatedDate,
-  slug,
-  meta: {
-    createdDate,
-    updatedDate,
-  },
-}));
+if (page > 1 && !items.length) {
+  Astro.response.status = 404;
+}
 
-const hasMore = articles.length > ITEMS_PER_PAGE;
-const total = articles.length;
+const dateFormatOptions = getDateOptionsFromCf(Astro.request.cf);
+const canonicalURL = new URL('/', Astro.site);
+if (page > 1) canonicalURL.searchParams.set('page', String(page));
 
-const dateFormatOptions = getDateOptionsFromCf(Astro.locals.runtime.cf);
+Astro.response.headers.set('Cache-Control', 'private, max-age=0, must-revalidate');
 
-// Set cache headers for edge caching
-Astro.response.headers.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=3600');
 ---
 
 <Page>
@@ -43,21 +32,15 @@ Astro.response.headers.set('Cache-Control', 'public, s-maxage=300, stale-while-r
     <meta name="description" content={SITE_DESCRIPTION} />
     <meta name="keywords" content={SITE_KEYWORDS} />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content={Astro.url.href} />
+    <meta property="og:url" content={canonicalURL.href} />
     <meta property="og:title" content={SITE_TITLE} />
     <meta property="og:description" content={SITE_DESCRIPTION} />
     <meta property="og:site_name" content={SITE_TITLE} />
     <meta property="twitter:card" content="summary_large_image" />
-    <meta property="twitter:url" content={Astro.url.href} />
+    <meta property="twitter:url" content={canonicalURL.href} />
     <meta property="twitter:title" content={SITE_TITLE} />
     <meta property="twitter:description" content={SITE_DESCRIPTION} />
-    <link rel="canonical" href={Astro.url.href} />
+    <link rel="canonical" href={canonicalURL.href} />
   </Fragment>
-	<ArticleList
-    client:load
-    initialArticles={initialArticles}
-    initialHasMore={hasMore}
-    total={total}
-    dateFormatOptions={dateFormatOptions}
-  />
+  <ArticleList items={items} page={page} hasMore={hasMore} dateFormatOptions={dateFormatOptions} />
 </Page>

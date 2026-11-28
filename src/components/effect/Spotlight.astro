@@ -1,226 +1,173 @@
 ---
-interface Props {
-  /**
-   * The opacity of the spotlight effect
-   */
-  opacity?: number;
-  /**
-   * The blur radius of the spotlight effect
-   */
-  blur?: number;
-  /**
-   * The color of the spotlight
-   */
+import { BEAM_EDGE, BEAM_PEAK, beamFalloff, beamProfile } from './light-model';
+
+/**
+ * Volumetric light beam with Tyndall scattering.
+ *
+ * 1. A static CSS cone (conic gradient × linear falloff mask) sampled from the shared light model.
+ *    No filters or blend modes: it is painted once and is what no-JS / no-WebGL visitors see.
+ * 2. A WebGL layer (./tyndall.ts), loaded when the browser is idle, that renders the same beam
+ *    with drifting haze, light shafts and dust motes that only light up inside it. It crossfades
+ *    with the CSS cone at matched brightness, after which the CSS cone is hidden.
+ */
+
+interface Geometry {
+  /** Cone apex x, % of viewport width. */
+  x: number;
+  /** Cone apex y, % of viewport height (negative = above the screen). */
+  y: number;
+  /** Beam tilt from vertical, degrees; positive points down and to the right. */
+  angle: number;
+  /** Cone half-angle to the half-intensity edge, degrees. */
+  spread: number;
+}
+
+interface Props extends Partial<Geometry> {
+  /** Light colour, hex. */
   color?: string;
-  /**
-   * The horizontal position of the spotlight in percentage
-   */
-  position?: number;
-  /**
-   * The rotation angle in degrees
-   */
-  rotate?: number;
-  /**
-   * The width of the beam at the top
-   */
-  topWidth?: number;
-  /**
-   * The width of the beam at the bottom
-   */
-  bottomWidth?: number;
-  /**
-   * Mobile specific properties
-   */
-  mobileOpacity?: number;
-  mobileBlur?: number;
-  mobileTopWidth?: number;
-  mobileBottomWidth?: number;
+  /** Overall brightness multiplier. */
+  intensity?: number;
+  /** Dust motes per million CSS px² of viewport; 0 disables them. */
+  dust?: number;
+  /** Geometry overrides for narrow (≤ 540px) screens. */
+  mobile?: Partial<Geometry>;
 }
 
 const {
-  opacity = 0.6,
-  blur = 48,
-  color = "#ffecd1",
-  position = 15,
-  rotate = 68,
-  topWidth = 460,
-  bottomWidth = 1680,
-  mobileOpacity,
-  mobileBlur = 60,
-  mobileTopWidth = 420,
-  mobileBottomWidth = 1400,
+  color = '#ffecd1',
+  intensity = 1,
+  dust = 420,
+  x = -4,
+  y = -140,
+  angle = 17,
+  spread = 9.5,
+  mobile = {},
 } = Astro.props;
 
-// Convert position to actual coordinates
-const viewBoxWidth = 2400;
-const viewBoxHeight = 2400;
-const x = (position / 100) * viewBoxWidth;
+const wide: Geometry = { x, y, angle, spread };
+const narrow: Geometry = { x: -33, y: -80, angle: 14, spread: 7.5, ...mobile };
 
-// Calculate rotated coordinates
-const rad = (rotate * Math.PI) / 180;
-const dx = Math.sin(rad) * viewBoxHeight * 0.4;
+const hex = color.replace('#', '');
+const fullHex = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex;
+const rgb = [0, 2, 4].map((i) => parseInt(fullHex.slice(i, i + 2), 16)).join(' ');
 
-// Calculate half widths for easier path construction
-const halfTopWidth = topWidth / 2;
-const halfBottomWidth = bottomWidth / 2;
-const halfMobileTopWidth = mobileTopWidth / 2;
-const halfMobileBottomWidth = mobileBottomWidth / 2;
+const round = (n: number) => +n.toFixed(4);
+const STEPS = 24;
 
-// Client-side detection script
-const clientScript = `
-  document.addEventListener('DOMContentLoaded', () => {
-    const isMobile = window.innerWidth <= 540;
-    const spotlightBeam = document.querySelector('.spotlight-beam');
-    const container = document.querySelector('.spotlight-container');
+// Cross-section across the beam (angular, so the penumbra widens away from the source).
+const beamStops = Array.from({ length: STEPS + 1 }, (_, i) => {
+  const u = -BEAM_EDGE + (2 * BEAM_EDGE * i) / STEPS;
+  const alpha = round(BEAM_PEAK * intensity * beamProfile(u));
+  return `rgb(var(--light-rgb) / ${alpha}) calc(var(--light-spread) * ${round(u + BEAM_EDGE)}deg)`;
+});
 
-    if (isMobile && spotlightBeam) {
-      // Mobile position adjustment - shift to the right
-      const mobileX = ${x} + ${viewBoxWidth * 0.08};
+// Falloff along the beam as it crosses the viewport.
+const falloffStops = Array.from({ length: STEPS + 1 }, (_, i) => {
+  const t = i / STEPS;
+  return `rgb(0 0 0 / ${round(beamFalloff(t))}) ${round(t * 100)}%`;
+});
 
-      // Apply mobile-specific attributes with adjusted position
-      spotlightBeam.setAttribute('d', \`
-        M \${mobileX - ${halfMobileTopWidth}} -100
-        L \${mobileX - ${halfMobileBottomWidth} + ${dx}} ${viewBoxHeight + 100}
-        L \${mobileX + ${halfMobileBottomWidth} + ${dx}} ${viewBoxHeight + 100}
-        L \${mobileX + ${halfMobileTopWidth}} -100
-        Z
-      \`);
-
-      // Update animation values for mobile with adjusted position
-      const animateD = spotlightBeam.querySelector('animate[attributeName="d"]');
-      if (animateD) {
-        animateD.setAttribute('values', \`
-          M \${mobileX - ${halfMobileTopWidth}} -100
-          L \${mobileX - ${halfMobileTopWidth} * 1.2 + ${dx}} ${viewBoxHeight + 100}
-          L \${mobileX + ${halfMobileTopWidth} * 1.2 + ${dx}} ${viewBoxHeight + 100}
-          L \${mobileX + ${halfMobileTopWidth}} -100
-          Z;
-          M \${mobileX - ${halfMobileTopWidth}} -100
-          L \${mobileX - ${halfMobileBottomWidth} + ${dx}} ${viewBoxHeight + 100}
-          L \${mobileX + ${halfMobileBottomWidth} + ${dx}} ${viewBoxHeight + 100}
-          L \${mobileX + ${halfMobileTopWidth}} -100
-          Z
-        \`);
-      }
-
-      // Apply mobile opacity if provided
-      if (${mobileOpacity !== undefined}) {
-        const animateOpacity = spotlightBeam.querySelector('animate[attributeName="opacity"]');
-        if (animateOpacity) {
-          animateOpacity.setAttribute('values', \`0;${mobileOpacity || opacity * 0.8}\`);
-        }
-      }
-
-      // Add mobile-specific class
-      container.classList.add('mobile');
-    }
-  });
-`;
+const vars = {
+  '--light-rgb': rgb,
+  ...Object.fromEntries(Object.entries(wide).map(([k, v]) => [`--light-${k}-wide`, v])),
+  ...Object.fromEntries(Object.entries(narrow).map(([k, v]) => [`--light-${k}-narrow`, v])),
+  '--light-beam': `conic-gradient(from calc((180 - var(--light-angle) - var(--light-spread) * ${BEAM_EDGE}) * 1deg) at var(--light-at), ${beamStops.join(', ')})`,
+  '--light-falloff': `linear-gradient(calc((180 - var(--light-angle)) * 1deg), ${falloffStops.join(', ')})`,
+};
+const style = Object.entries(vars).map(([k, v]) => `${k}: ${v}`).join('; ');
 ---
 
-<div class="spotlight-container" transition:persist>
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    width="100%"
-    height="100%"
-    viewBox={`0 0 ${viewBoxWidth} ${viewBoxHeight}`}
-    preserveAspectRatio="xMidYMid slice"
-  >
-    <defs>
-      <filter id="spotlight-blur" color-interpolation-filters="sRGB">
-        <feGaussianBlur stdDeviation={blur} />
-      </filter>
-      <filter id="spotlight-blur-mobile" color-interpolation-filters="sRGB">
-        <feGaussianBlur stdDeviation={mobileBlur} />
-      </filter>
-      <linearGradient id="spotlight-gradient" x1="0.5" y1="0" x2="0.5" y2="1">
-        <stop offset="0" stop-color={color} stop-opacity={opacity* 0.65} />
-        <stop offset="0.2" stop-color={color} stop-opacity={opacity * 0.85} />
-        <stop offset="0.4" stop-color={color} stop-opacity={opacity * 0.6} />
-        <stop offset="0.685" stop-color={color} stop-opacity={opacity * 0.3} />
-        <stop offset="1" stop-color={color} stop-opacity={opacity * 0.1} />
-      </linearGradient>
-    </defs>
-    <path
-      class="spotlight-beam"
-      d={`
-        M ${x - halfTopWidth} -100
-        L ${x - halfBottomWidth + dx} ${viewBoxHeight + 100}
-        L ${x + halfBottomWidth + dx} ${viewBoxHeight + 100}
-        L ${x + halfTopWidth} -100
-        Z
-      `}
-      fill="url(#spotlight-gradient)"
-      filter="url(#spotlight-blur)"
-      opacity="0"
-    >
-      <animate
-        attributeName="d"
-        dur="1.2s"
-        begin="0s"
-        fill="freeze"
-        calcMode="spline"
-        keySplines="0.4 0 0.2 1"
-        values={`
-          M ${x - halfTopWidth} -100
-          L ${x - halfTopWidth * 1.2 + dx} ${viewBoxHeight + 100}
-          L ${x + halfTopWidth * 1.2 + dx} ${viewBoxHeight + 100}
-          L ${x + halfTopWidth} -100
-          Z;
-          M ${x - halfTopWidth} -100
-          L ${x - halfBottomWidth + dx} ${viewBoxHeight + 100}
-          L ${x + halfBottomWidth + dx} ${viewBoxHeight + 100}
-          L ${x + halfTopWidth} -100
-          Z
-        `}
-      />
-      <animate
-        attributeName="opacity"
-        dur="1.2s"
-        begin="0s"
-        fill="freeze"
-        calcMode="spline"
-        keySplines="0.4 0 0.2 1"
-        values=`0;${opacity}`
-      />
-    </path>
-  </svg>
+<div class="light" aria-hidden="true" style={style} data-intensity={intensity} data-dust={dust}>
+  <div class="light__beam"></div>
+  <canvas class="light__haze"></canvas>
 </div>
 
-<script set:html={clientScript}></script>
+<script>
+  const root = document.querySelector<HTMLElement>('.light');
+  const canvas = root?.querySelector<HTMLCanvasElement>('canvas');
 
-<style define:vars={{ x, dx, halfTopWidth, halfBottomWidth, halfMobileTopWidth, halfMobileBottomWidth }}>
-  .spotlight-container {
+  if (root && canvas) {
+    const start = () => {
+      import('./tyndall').then(({ startTyndall }) => startTyndall(root, canvas)).catch(console.error);
+    };
+    const schedule = () => {
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(start, { timeout: 2000 });
+      else setTimeout(start, 200);
+    };
+
+    if (document.readyState === 'complete') schedule();
+    else addEventListener('load', schedule, { once: true });
+  }
+</script>
+
+<style>
+  .light {
+    --light-x: var(--light-x-wide);
+    --light-y: var(--light-y-wide);
+    --light-angle: var(--light-angle-wide);
+    --light-spread: var(--light-spread-wide);
+    --light-at: calc(var(--light-x) * 1%) calc(var(--light-y) * 1%);
+
     position: fixed;
-    inset: 0;
+    top: 0;
+    left: 0;
     width: 100vw;
     height: 100vh;
+    /* Large viewport height: mobile toolbars showing/hiding won't resize (and re-allocate) it. */
+    height: 100lvh;
     pointer-events: none;
     z-index: 0;
     overflow: hidden;
-    mix-blend-mode: plus-lighter;
-    filter: blur(4px);
+    contain: strict;
   }
 
-  .spotlight-container.mobile {
-    filter: blur(8px);
-    mix-blend-mode: screen;
+  @media (max-width: 540px) {
+    .light {
+      --light-x: var(--light-x-narrow);
+      --light-y: var(--light-y-narrow);
+      --light-angle: var(--light-angle-narrow);
+      --light-spread: var(--light-spread-narrow);
+    }
+  }
+
+  .light__beam,
+  .light__haze {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .light__beam {
+    background: var(--light-beam);
+    -webkit-mask-image: var(--light-falloff);
+    mask-image: var(--light-falloff);
+  }
+
+  .light__beam,
+  .light__haze {
+    transition: opacity 2s ease-in-out, visibility 0s;
+  }
+
+  .light__haze {
+    opacity: 0;
+  }
+
+  .light.is-lit .light__haze {
+    opacity: 1;
+  }
+
+  /* Once the WebGL beam has taken over, drop the CSS one so it isn't composited any more. */
+  .light.is-lit .light__beam {
+    opacity: 0;
+    visibility: hidden;
+    transition-delay: 0s, 2s;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .spotlight-beam {
-      opacity: var(--opacity) !important;
-    }
-  }
-
-  @media screen and (max-width: 768px) {
-    .spotlight-container {
-      filter: blur(8px);
-      mix-blend-mode: screen;
-    }
-
-    .spotlight-beam {
-      filter: url(#spotlight-blur-mobile) !important;
+    .light__beam,
+    .light__haze {
+      transition: none;
     }
   }
 </style>

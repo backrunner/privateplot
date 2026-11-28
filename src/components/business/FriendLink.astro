@@ -1,98 +1,158 @@
 ---
-interface Props {
-  name: string;
-  url: string;
-  description: string | null;
-  avatar?: string | null;
-  status: string;
-}
+import type { FriendLink } from '../../db/schema';
+import { httpUrl } from '../../utils/url';
 
-const { name, url, description, avatar, status } = Astro.props;
-const isActive = status === 'active';
+type Props = Pick<FriendLink, 'name' | 'url' | 'description' | 'avatar'>;
+
+const { name, url, description, avatar } = Astro.props;
+const target = httpUrl(url);
+const host = target?.hostname.replace(/^www\./, '') ?? url;
+const avatarURL = httpUrl(avatar, Astro.url);
+const initial = [...name.trim()][0]?.toUpperCase();
 ---
 
-<div class="friend-link">
-  <div class="friend-link__title-wrapper">
-    <div class="friend-link__title-border" />
-    <a href={url} target="_blank" rel="noopener noreferrer" class="friend-link__title-link">
-      <div class="friend-link__header">
-        {avatar && <img src={avatar} alt={name} class="friend-link__avatar" />}
-        <h2 class="friend-link__title">{name}</h2>
-      </div>
-    </a>
+<article class="friend-link">
+  <div class="friend-link__avatar" aria-hidden="true">
+    {initial}
+    {avatarURL && (
+      <img src={avatarURL.href} alt="" width="48" height="48" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />
+    )}
   </div>
-  <div class="friend-link__content">
-    {description && <p class="friend-link__description">{description}</p>}
+  <div class="friend-link__meta">
+    <h2 class="friend-link__name">
+      {target ? <a href={target.href} target="_blank" rel="noopener noreferrer">{name}</a> : name}
+    </h2>
+    <span class="friend-link__host">{host}</span>
   </div>
-</div>
+  {description && <p class="friend-link__description">{description}</p>}
+</article>
 
 <style lang="scss">
   .friend-link {
-    width: 100%;
-    margin: 1.25em 0;
-    padding: 0.875rem 1.75rem;
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: start;
+    align-items: center;
+    gap: 1rem;
+    height: 100%;
+    padding: 1.5rem;
     box-sizing: border-box;
-    border-radius: 2rem;
+    border-radius: var(--block-radius);
     background: var(--block-bg);
-    backdrop-filter: blur(1.5rem);
-    transition: transform 0.3s ease;
+    backdrop-filter: var(--block-blur);
+    transition: transform var(--transition), filter var(--transition);
 
     &:hover {
       transform: translateY(-2px);
+      filter: brightness(1.06);
     }
 
-    &__title-wrapper {
-      position: relative;
-      display: flex;
-      align-items: center;
+    @media (max-width: 540px) {
+      gap: 0.75rem 0.875rem;
+      padding: 1.25rem;
+      border-radius: var(--block-radius-sm);
     }
+  }
 
-    &__title-border {
+  .friend-link__avatar {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 3rem;
+    height: 3rem;
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--fill-2);
+    color: var(--text-60);
+    font-size: 1.125rem;
+    font-weight: 600;
+    filter: brightness(0.92);
+
+    img {
       position: absolute;
-      left: 0;
-      width: 4px;
-      height: 42%;
-      background: rgba(255, 255, 255, 0.3);
-      border-radius: 2px;
-      box-sizing: border-box;
-    }
-
-    &__title-link {
-      text-decoration: none;
-      color: inherit;
+      inset: 0;
       width: 100%;
-      padding-left: 1.25rem;
-    }
-
-    &__header {
-      display: flex;
-      align-items: center;
-      gap: 1rem;
-      margin: 1rem 0;
-    }
-
-    &__avatar {
-      width: 2.5rem;
-      height: 2.5rem;
-      border-radius: 50%;
+      height: 100%;
       object-fit: cover;
     }
 
-    &__title {
-      font-size: 1.25rem;
-      font-weight: 600;
-      margin: 0;
+    @media (max-width: 540px) {
+      width: 2.5rem;
+      height: 2.5rem;
+      font-size: 1rem;
+    }
+  }
+
+  .friend-link__meta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+  }
+
+  .friend-link__name {
+    margin: 0;
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--text-80);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: color var(--transition);
+
+    a {
+      text-decoration: none;
+
+      /* Stretch the link over the card while keeping its accessible name short */
+      &::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+      }
+
+      &:focus-visible {
+        outline: none;
+
+        &::after {
+          outline: 2px solid var(--text-60);
+          outline-offset: 3px;
+        }
+      }
     }
 
-    &__content {
-      padding-left: 1.25rem;
+    @media (max-width: 540px) {
+      font-size: 1.05rem;
     }
+  }
 
-    &__description {
-      font-size: 0.95rem;
-      line-height: 1.6;
-      color: rgba(255, 255, 255, 0.8);
-      margin: 0.5rem 0 1rem;
+  .friend-link:hover .friend-link__name {
+    color: var(--text);
+  }
+
+  .friend-link__host {
+    font-size: 0.8125rem;
+    color: var(--text-60);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .friend-link__description {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 0.95rem;
+    line-height: 1.6;
+    color: var(--text-80);
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+
+    @media (max-width: 540px) {
+      font-size: 0.9rem;
     }
   }
 </style>

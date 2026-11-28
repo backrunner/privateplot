@@ -1,26 +1,131 @@
 :root {
+  color-scheme: dark;
+
+  /* Surfaces */
   --page-bg: #191a1b;
   --block-bg: linear-gradient(142deg, rgba(42, 42, 44, 0.8) 0%, rgba(48, 50, 50, 0.25) 100%);
   --block-bg-secondary: linear-gradient(142deg, rgba(42, 42, 44, 0.8) 0%, rgba(42, 42, 44, 0.6) 58%, rgba(48, 50, 50, 0.25) 100%);
+  --block-blur: blur(1.5rem);
+  --block-radius: 2rem;
+  --block-radius-sm: 1.5rem;
+  --block-shadow: 2px 4px 12px 0 rgba(0, 0, 0, 0.1);
+  --code-bg: rgba(12, 12, 14, 0.45);
+
+  /* Text */
   --text: #fafafd;
   --text-90: rgba(250, 250, 253, 0.9);
   --text-80: rgba(250, 250, 253, 0.8);
   --text-60: rgba(250, 250, 253, 0.6);
+  --text-40: rgba(250, 250, 253, 0.4);
   --text-20: rgba(250, 250, 253, 0.2);
+
+  /* Tints, lines and accents */
+  --fill-1: rgba(255, 255, 255, 0.05);
+  --fill-2: rgba(255, 255, 255, 0.1);
+  --fill-3: rgba(255, 255, 255, 0.2);
+  --line: rgba(255, 255, 255, 0.1);
+  --line-strong: rgba(255, 255, 255, 0.2);
+  --accent-bar: rgba(255, 255, 255, 0.3);
+  --accent-bar-active: rgba(255, 255, 255, 0.5);
+  --warm: #ffecd1;
+
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Noto Sans CJK SC', Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  --transition: 0.3s ease;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scrollbar-color: var(--fill-3) transparent;
 }
 
 html, body {
-  width: 100vw;
+  width: 100%;
   min-height: 100vh;
   padding: 0;
   margin: 0;
   position: relative;
   background-color: var(--page-bg);
   color: var(--text);
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+  font-family: var(--font-sans);
   overflow-x: hidden;
 }
 
-div, span, p, a, h1, h2, h3, h4, h5, h6 {
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+}
+
+a {
+  color: inherit;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--warm) 30%, transparent);
   color: var(--text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--text-60);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+/* Interactive capsule used for navigation and actions */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  background: var(--fill-2);
+  color: var(--text-80);
+  font-size: 0.875rem;
+  line-height: 1.25;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--transition), color var(--transition);
+
+  &:hover,
+  &[aria-current='page'] {
+    background: var(--fill-3);
+    color: var(--text);
+  }
+
+  @media (max-width: 540px) {
+    padding: 0.4rem 0.75rem;
+    font-size: 0.8rem;
+  }
+}
+
+/* Placeholder block for empty lists and missing pages */
+.empty-state {
+  padding: 1.5rem;
+  border-radius: var(--block-radius);
+  background: var(--block-bg);
+  backdrop-filter: var(--block-blur);
+  user-select: none;
+
+  p {
+    margin: 0.5rem 0;
+    color: var(--text-60);
+  }
+
+  p:first-child {
+    font-size: 1.25rem;
+    font-weight: 500;
+    color: var(--text-80);
+  }
+
+  @media (max-width: 540px) {
+    padding: 1.25rem;
+    border-radius: var(--block-radius-sm);
+  }
 }

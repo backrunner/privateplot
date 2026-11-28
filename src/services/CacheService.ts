@@ -1,109 +1,40 @@
-const DEFAULT_TTL = 3600; // 1 hour in seconds
+import { XMLValidator } from '../utils/xml';
 
-export class CacheService {
-  private cache: Cache | undefined;
-  private namespace: string;
-  private isCacheAvailable: boolean;
+/** Cache derived XML under the canonical site and the exact data used to generate it. */
+export async function cachedXml(
+  namespace: 'rss' | 'sitemap',
+  site: URL,
+  inputs: unknown,
+  generate: () => Promise<Response> | Response,
+): Promise<Response> {
+  if (typeof caches === 'undefined') return generate();
 
-  constructor(namespace: string) {
-    this.namespace = namespace;
-    this.isCacheAvailable = typeof caches !== 'undefined';
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(inputs)));
+  const key = new URL(`/.privateplot-cache/${namespace}/${new Uint8Array(digest).toHex()}`, site);
+  let cache: Cache | undefined;
+  try {
+    cache = await caches.open(`${namespace}-cache`);
+    const cached = await cache.match(key.href);
+    if (cached) return new Response(cached.body, { headers: { 'Content-Type': 'application/xml' } });
+  } catch (error) {
+    console.warn('Could not read XML cache', error);
   }
 
-  private async getCache(): Promise<Cache | null> {
-    if (!this.isCacheAvailable) {
-      return null;
-    }
-
-    if (!this.cache) {
-      this.cache = await caches.open(`${this.namespace}-cache`);
-    }
-    return this.cache;
-  }
-
-  private getCacheKey(key: string): string {
-    return `http://${this.namespace}/${key}`;
-  }
-
-  /**
-   * Recursively restores Date objects from ISO strings in the parsed JSON data
-   * Detects ISO 8601 date strings and converts them back to Date objects
-   */
-  private restoreDates(obj: any): any {
-    if (obj === null || obj === undefined) {
-      return obj;
-    }
-
-    if (typeof obj === 'string') {
-      // ISO 8601 date format regex
-      const isoDateRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/;
-      if (isoDateRegex.test(obj)) {
-        return new Date(obj);
+  const response = await generate();
+  if (cache && response.ok) {
+    try {
+      const xml = await response.clone().text();
+      const expected = namespace === 'rss'
+        ? { rootElement: 'rss', requiredElements: ['channel', 'title'] }
+        : { rootElement: 'urlset' };
+      if (XMLValidator.isValid(xml, expected)) {
+        await cache.put(key.href, new Response(xml, {
+          headers: { 'Cache-Control': 'max-age=3600', 'Content-Type': 'application/xml' },
+        }));
       }
-      return obj;
+    } catch (error) {
+      console.warn('Could not cache XML', error);
     }
-
-    if (Array.isArray(obj)) {
-      return obj.map(item => this.restoreDates(item));
-    }
-
-    if (typeof obj === 'object') {
-      for (const key in obj) {
-        if (Object.prototype.hasOwnProperty.call(obj, key)) {
-          obj[key] = this.restoreDates(obj[key]);
-        }
-      }
-    }
-
-    return obj;
   }
-
-  /**
-   * Get data from cache
-   */
-  async get<T>(key: string): Promise<T | null> {
-    const cache = await this.getCache();
-    if (!cache) return null;
-
-    const cacheKey = this.getCacheKey(key);
-
-    const cachedResponse = await cache.match(cacheKey);
-    if (cachedResponse) {
-      const rawData = await cachedResponse.json();
-      // Restore Date objects from the parsed JSON
-      const data = this.restoreDates(rawData) as T;
-      return data;
-    }
-
-    return null;
-  }
-
-  /**
-   * Set data to cache
-   */
-  async set<T>(key: string, data: T, ttl: number = DEFAULT_TTL): Promise<void> {
-    const cache = await this.getCache();
-    if (!cache) return;
-
-    const cacheKey = this.getCacheKey(key);
-
-    const response = new Response(JSON.stringify(data), {
-      headers: {
-        'Cache-Control': `max-age=${ttl}`
-      }
-    });
-
-    await cache.put(cacheKey, response);
-  }
-
-  /**
-   * Delete a specific key from cache
-   */
-  async delete(key: string): Promise<void> {
-    const cache = await this.getCache();
-    if (!cache) return;
-
-    const cacheKey = this.getCacheKey(key);
-    await cache.delete(cacheKey);
-  }
+  return response;
 }

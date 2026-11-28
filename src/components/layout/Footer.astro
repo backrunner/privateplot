@@ -1,10 +1,11 @@
 ---
-import { useConstsWithRuntime } from '../../consts';
+import { env } from 'cloudflare:workers';
+import { getSiteConfig } from '../../consts';
 
-const { ENABLE_COPYRIGHT, ENABLE_POWERED_BY } = useConstsWithRuntime(Astro.locals.runtime);
+const { ENABLE_COPYRIGHT, ENABLE_POWERED_BY } = getSiteConfig(env);
 ---
 
-<footer class="page-footer" transition:persist>
+<footer class="page-footer">
 	<div>
 		{ENABLE_POWERED_BY && (
 			<div class="icon-buttons">

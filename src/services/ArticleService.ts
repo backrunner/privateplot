@@ -1,124 +1,74 @@
 // Third-party imports
-import { eq } from 'drizzle-orm';
-import { load } from 'js-yaml';
+import { count, desc, eq, sql } from 'drizzle-orm';
+import { z } from 'astro/zod';
 import type { D1Database } from '@cloudflare/workers-types';
 import type { Article } from '../types/article';
 import { getDb } from '../db';
-import { articles } from '../db/schema';
-
-// Metadata type for listing articles without content/rendered fields
-export type ArticleMetadata = Omit<Article, 'content' | 'rendered'>;
-import { CacheService } from './CacheService';
-import { RSS_EVENTS } from './RSSService';
-import { EventBus } from '../utils/eventbus';
+import { articles, type NewArticle } from '../db/schema';
+import { splitFrontmatter } from '../../shared/frontmatter';
 import { generateSlug, extractSummary } from '../utils/article';
-import { MarkdownRenderer } from '../utils/markdown';
+import { ARTICLE_PAGE_SIZE, type ArticleCursor } from '../utils/articlePage';
+
+const metadataColumns = {
+  id: articles.id,
+  title: articles.title,
+  slug: articles.slug,
+  summary: articles.summary,
+  createdDate: articles.createdDate,
+  updatedDate: articles.updatedDate,
+};
 
 export class ArticleService {
-  private cache: CacheService;
   private db;
-  private markdownRenderer: MarkdownRenderer;
-  private eventBus: EventBus;
 
   constructor(d1: D1Database) {
-    this.cache = new CacheService('articles');
     this.db = getDb(d1);
-    this.markdownRenderer = MarkdownRenderer.getInstance();
-    this.eventBus = EventBus.getInstance();
   }
 
-  private extractMetaFromContent(content: string): { meta: Record<string, any> | null, content: string } {
-    const frontMatterMatch = content.match(/^---\n([\s\S]*?)\n---/);
-    let meta: Record<string, any> | null = null;
-    let cleanContent = content;
+  private async extractMetaFromContent(content: string): Promise<{ meta: Record<string, unknown> | null; content: string }> {
+    const { yaml, body } = splitFrontmatter(content);
+    if (yaml === undefined) return { meta: null, content: body };
 
-    if (frontMatterMatch) {
-      try {
-        const frontMatter = load(frontMatterMatch[1]) as Record<string, any>;
-        // Filter out privateplot- prefixed keys and store the rest in meta
-        const filteredMeta = Object.entries(frontMatter).reduce((acc, [key, value]) => {
-          if (!key.startsWith('privateplot-')) {
-            acc[key] = value;
-          }
-          return acc;
-        }, {} as Record<string, any>);
+    try {
+      const { load } = await import('js-yaml');
+      const data = load(yaml);
+      // Two Markdown thematic breaks can also surround an ordinary paragraph.
+      if (data != null && (typeof data !== 'object' || Array.isArray(data))) return { meta: null, content };
+      const meta = Object.fromEntries(Object.entries(data ?? {}).filter(([key]) => !key.startsWith('privateplot-')));
+      JSON.stringify(meta); // D1 metadata cannot represent cyclic YAML aliases.
 
-        // Only set meta if there are any non-privateplot keys
-        if (Object.keys(filteredMeta).length > 0) {
-          meta = filteredMeta;
-        }
-
-        // Remove the frontmatter from content
-        cleanContent = content.slice(frontMatterMatch[0].length).trim();
-      } catch (e) {
-        console.error('Error parsing frontmatter:', e);
-      }
+      return {
+        meta: Object.keys(meta).length ? meta : null,
+        content: body,
+      };
+    } catch {
+      throw new z.ZodError([{ code: 'custom', path: ['content'], message: 'Invalid article frontmatter' }]);
     }
-
-    return { meta, content: cleanContent };
   }
 
-  /**
-   * Invalidates article-related cache entries
-   * This is more precise than clearing the entire cache
-   */
-  private async invalidateCache(): Promise<void> {
-    // Clear the article list caches
-    await this.cache.delete('list');
-    await this.cache.delete('list-metadata');
+  public async listPage(page: number, { before, includeTotal = false }: { before?: ArticleCursor; includeTotal?: boolean } = {}) {
+    const cursor = page > 1 ? before : undefined;
+    const query = this.db.select(metadataColumns).from(articles)
+      .where(cursor && sql`(${articles.createdDate}, ${articles.id}) < (${cursor.createdDate.getTime()}, ${cursor.id})`)
+      .orderBy(desc(articles.createdDate), desc(articles.id))
+      .limit(ARTICLE_PAGE_SIZE + 1)
+      .offset(cursor ? 0 : (page - 1) * ARTICLE_PAGE_SIZE);
 
-    // Get all articles to clear individual article caches
-    const dbArticles = await this.db.select({ slug: articles.slug }).from(articles);
-
-    // Clear cache for each article by slug
-    await Promise.all(
-      dbArticles.map(article => this.cache.delete(`article/${article.slug}`))
-    );
-
-    // Notify RSS service that cache has been invalidated
-    this.eventBus.emit(RSS_EVENTS.CACHE_INVALIDATED);
-  }
-
-  /**
-   * List all articles with full content
-   * Note: Articles are pre-rendered during create/update, no runtime rendering needed
-   */
-  async list(): Promise<Article[]> {
-    const cachedData = await this.cache.get<Article[]>('list');
-    if (cachedData) {
-      return cachedData;
-    }
-
-    const dbArticles = await this.db.select().from(articles);
-    await this.cache.set('list', dbArticles);
-    return dbArticles;
+    const [rows, counts] = includeTotal
+      ? await this.db.batch([query, this.db.select({ total: count() }).from(articles)])
+      : [await query, undefined];
+    return { items: rows.slice(0, ARTICLE_PAGE_SIZE), hasMore: rows.length > ARTICLE_PAGE_SIZE, total: counts?.[0].total };
   }
 
   /**
    * List all articles with metadata only (no content/rendered)
    * Use this for listing pages where full content is not needed
    */
-  async listMetadata(): Promise<ArticleMetadata[]> {
-    const cacheKey = 'list-metadata';
-    const cachedData = await this.cache.get<ArticleMetadata[]>(cacheKey);
-    if (cachedData) {
-      return cachedData;
-    }
-
-    const dbArticles = await this.db
-      .select({
-        id: articles.id,
-        title: articles.title,
-        slug: articles.slug,
-        summary: articles.summary,
-        meta: articles.meta,
-        createdDate: articles.createdDate,
-        updatedDate: articles.updatedDate,
-      })
-      .from(articles);
-
-    await this.cache.set(cacheKey, dbArticles);
-    return dbArticles as ArticleMetadata[];
+  async listMetadata() {
+    return this.db
+      .select(metadataColumns)
+      .from(articles)
+      .orderBy(desc(articles.createdDate), desc(articles.id));
   }
 
   /**
@@ -126,23 +76,13 @@ export class ArticleService {
    * Note: Articles are pre-rendered during create/update, no runtime rendering needed
    */
   async getBySlug(slug: string): Promise<Article | undefined> {
-    const cachedData = await this.cache.get<Article>(`article/${slug}`);
-    if (cachedData) {
-      return cachedData;
-    }
-
     const results = await this.db
       .select()
       .from(articles)
-      .where(eq(articles.slug, slug));
+      .where(eq(articles.slug, slug))
+      .limit(1);
 
-    const article = results[0];
-    if (article) {
-      await this.cache.set(`article/${slug}`, article);
-      return article;
-    }
-
-    return undefined;
+    return results[0];
   }
 
   /**
@@ -151,24 +91,24 @@ export class ArticleService {
   async create(article: Omit<Article, 'id' | 'createdDate' | 'updatedDate' | 'slug' | 'summary' | 'rendered' | 'meta'> & {
     summary?: string | null | undefined;
     slug?: string;
-  }): Promise<Article> {
-    await this.markdownRenderer.initialize();
+  }): Promise<Article | undefined> {
+    const { getMarkdownRenderer } = await import('../utils/markdown');
+    const markdownRenderer = await getMarkdownRenderer();
 
-    const { meta, content } = this.extractMetaFromContent(article.content);
+    const { meta, content } = await this.extractMetaFromContent(article.content);
 
     const newArticle = {
       ...article,
       content,
       slug: article.slug || generateSlug(article.title),
       summary: article.summary ?? extractSummary(content),
-      rendered: this.markdownRenderer.render(content),
-      meta: meta as Record<string, any> | null,
+      rendered: markdownRenderer.render(content),
+      meta,
     };
 
-    const results = await this.db.insert(articles).values(newArticle).returning();
-
-    await this.invalidateCache();
-    return results[0] as Article;
+    const [created] = await this.db.insert(articles).values(newArticle)
+      .onConflictDoNothing({ target: articles.slug }).returning();
+    return created;
   }
 
   /**
@@ -177,21 +117,20 @@ export class ArticleService {
   async update(id: string, article: Partial<Omit<Article, 'id' | 'createdDate' | 'slug' | 'summary' | 'updatedDate' | 'rendered' | 'meta'>> & {
     summary?: string | null;
   }): Promise<Article | undefined> {
-    await this.markdownRenderer.initialize();
+    const { summary, ...changes } = article;
+    const updateData: Partial<NewArticle> = { ...changes, updatedDate: new Date() };
+    if (summary != null) updateData.summary = summary;
 
-    const updateData: Record<string, any> = {
-      ...article,
-      updatedDate: new Date(),
-    };
-
-    if (article.content) {
-      const { meta, content } = this.extractMetaFromContent(article.content);
+    if (article.content !== undefined) {
+      const { getMarkdownRenderer } = await import('../utils/markdown');
+      const markdownRenderer = await getMarkdownRenderer();
+      const { meta, content } = await this.extractMetaFromContent(article.content);
       updateData.content = content;
-      updateData.meta = meta as Record<string, any> | null;
-      updateData.rendered = this.markdownRenderer.render(content);
+      updateData.meta = meta;
+      updateData.rendered = markdownRenderer.render(content);
 
       // Generate new summary if content is updated and summary is not provided
-      if (article.summary === undefined) {
+      if (summary == null) {
         updateData.summary = extractSummary(content);
       }
     }
@@ -202,8 +141,7 @@ export class ArticleService {
       .where(eq(articles.id, id))
       .returning();
 
-    await this.invalidateCache();
-    return results[0] as Article;
+    return results[0];
   }
 
   /**
@@ -213,9 +151,8 @@ export class ArticleService {
     const results = await this.db
       .delete(articles)
       .where(eq(articles.id, id))
-      .returning();
+      .returning({ slug: articles.slug });
 
-    await this.invalidateCache();
     return results.length > 0;
   }
 }

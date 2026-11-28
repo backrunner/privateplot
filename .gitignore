@@ -17,6 +17,9 @@ pnpm-debug.log*
 # environment variables
 .env
 .env.production
+.dev.vars
+.dev.vars.*
+public/katex/
 
 # macOS-specific files
 .DS_Store
@@ -30,5 +33,6 @@ src/content/
 wrangler.toml
 .wrangler/
 
-# db
-migrations/meta
+
+# Generated avatars
+public/avatar-*.webp

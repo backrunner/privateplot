@@ -1,28 +1,28 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import dotenv from 'dotenv';
-import postcssVhFix from 'postcss-100vh-fix';
 import cloudflare from '@astrojs/cloudflare';
-import preact from '@astrojs/preact';
-import AstroPWA from '@vite-pwa/astro';
+import { AstroPWAIntegration } from '@vite-pwa/astro';
 
 // Load environment variables
-dotenv.config();
+dotenv.config({ quiet: true });
 
-import { SITE_URL } from './src/consts';
+import { SITE_URL } from './src/consts.ts';
 
 // https://astro.build/config
 export default defineConfig({
+  session: false,
   output: 'server',
   site: process.env.SITE_URL || SITE_URL,
   integrations: [
-    preact(),
-    AstroPWA({
+    AstroPWAIntegration({
       base: '/',
       scope: '/',
-      includeAssets: ['avatar.png'],
+      includeManifestIcons: false,
+      injectRegister: false,
       registerType: 'autoUpdate',
       manifest: {
+        id: '/',
         name: 'BackRunner\'s Plot',
         short_name: 'BackRunner\'s Plot',
         theme_color: '#191a1b',
@@ -30,56 +30,46 @@ export default defineConfig({
       pwaAssets: {
         config: true,
       },
-      workbox: {
-        navigateFallback: '/',
-        globPatterns: ['**/*.{css,js,svg,png,ico,txt}'],
-        globIgnores: ['_worker.js/**/*.js', '**/*.{html}'],
-        navigateFallbackAllowlist: [/^\/$/],
-        runtimeCaching: [{
-          urlPattern: ({ url, sameOrigin, request }) => sameOrigin && request.mode === 'navigate' && !url.pathname.match(/^\/$/),
-          handler: 'NetworkFirst',
-          options: {
-            cacheName: 'offline-ssr-pages-cache',
-            cacheableResponse: {
-              statuses: [200]
+      generateSW: {
+        navigateFallback: null,
+        globPatterns: ['favicon.ico', 'avatar-*.webp'],
+        runtimeCaching: [
+          {
+            urlPattern: ({ url, sameOrigin, request }) =>
+              sameOrigin && request.mode === 'navigate' &&
+              (url.pathname === '/' || /^\/links\/?$/.test(url.pathname) || url.pathname.startsWith('/article/')),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'offline-ssr-pages-cache',
+              cacheableResponse: { statuses: [200] },
+              expiration: { maxEntries: 100, maxAgeSeconds: 7 * 86400 },
             },
-            expiration: {
-              maxEntries: 100,
-            },
-            plugins: [{
-              cachedResponseWillBeUsed: async (params) => {
-                // When handlerDidError is invoked, then we can prevent redirecting if there is an entry in the cache.
-                // To check the behavior, navigate to a product page, then disable the network and refresh the page.
-                params.state ??= {};
-                params.state.dontRedirect = params.cachedResponse;
-                console.log(`[SW] cachedResponseWillBeUsed ${params.request.url}, ${params.state ? JSON.stringify(params.state) : ''}`);
-              },
-              // This callback will be called when the fetch call fails.
-              // Beware of the logic, will be also invoked if the server is down.
-              handlerDidError: async ({ request, state, error }) => {
-                if (state?.dontRedirect) {
-                  return state.dontRedirect;
-                }
-
-                console.log(`[SW] handlerDidError ${request.url}, ${state ? JSON.stringify(state) : ''}`);
-                return error && 'name' in error && error.name === 'no-response'
-                  ? Response.redirect(
-                      state?.dontRedirect?.url || '/',
-                      404,
-                    )
-                  : undefined;
-              }
-            }],
           },
-        }],
-      },
-      experimental: {
-        directoryAndTrailingSlashHandler: true,
+          {
+            urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith('/_astro/'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'hashed-assets',
+              cacheableResponse: { statuses: [200] },
+              expiration: { maxEntries: 100, maxAgeSeconds: 30 * 86400 },
+            },
+          },
+          {
+            urlPattern: ({ url, sameOrigin }) =>
+              sameOrigin && url.pathname.startsWith('/katex/'),
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'katex-assets',
+              cacheableResponse: { statuses: [200] },
+              expiration: { maxEntries: 48, maxAgeSeconds: 30 * 86400 },
+            },
+          },
+        ],
       },
     }),
   ],
-  adapter: cloudflare(),
-  prefetch: true,
+  adapter: cloudflare({ imageService: 'compile' }),
+  build: { inlineStylesheets: "always" },
   vite: {
     ...(process.env.ALLOWED_HOSTS
       ? {
@@ -88,10 +78,5 @@ export default defineConfig({
           },
         }
       : undefined),
-    css: {
-      postcss: {
-        plugins: [postcssVhFix()],
-      },
-    },
   },
 });

@@ -3,10 +3,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import matter from 'gray-matter';
-import { generateSlug, extractSummary } from '../src/utils/article.ts';
 
 // Load environment variables
-dotenv.config();
+dotenv.config({ path: ['.dev.vars', '.env'], quiet: true });
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ARTICLES_DIR = path.join(__dirname, '../src/content/articles');
@@ -24,18 +23,19 @@ async function getAllArticles() {
       .filter(file => file.endsWith('.md'))
       .map(async (file) => {
         const content = await fs.readFile(path.join(ARTICLES_DIR, file), 'utf-8');
-        const { data: frontmatter, content: articleContent } = matter(content);
-        const title = frontmatter.title;
+        const { data: frontmatter } = matter(content);
+        if (frontmatter.draft === true) return;
+        const title = frontmatter.title || path.basename(file, '.md');
 
         return {
           title,
-          content: articleContent,
-          slug: generateSlug(title),
-          summary: frontmatter.summary || extractSummary(articleContent)
+          content,
+          slug: frontmatter.slug,
+          summary: frontmatter.summary
         };
       })
   );
-  return articles;
+  return articles.filter(article => article !== undefined);
 }
 
 async function seedDatabase() {
@@ -53,7 +53,8 @@ async function seedDatabase() {
       });
 
       if (!response.ok) {
-        const error = await response.json();
+        process.exitCode = 1;
+        const error = await response.text();
         console.error(`Failed to seed article ${article.title}:`, error);
         continue;
       }

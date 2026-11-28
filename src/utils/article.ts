@@ -7,35 +7,37 @@ const stripHtml = (html: string): string => {
   return html.replace(/<[^>]*>/g, '');
 };
 
-/**
- * Remove frontmatter from markdown content
- * Frontmatter is the YAML metadata at the start of a markdown file
- * between --- delimiters
- */
-const stripFrontmatter = (content: string): string => {
-  return content.replace(/^---[\s\S]*?---/, '').trim();
-};
+function withoutFencedCode(text: string): string {
+  let opening = '';
+  return text.split(/\r?\n/).filter(line => {
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (opening) {
+      if (fence?.[1].startsWith(opening) && !fence[2].trim()) opening = '';
+      return false;
+    }
+    if (!fence || (fence[1][0] === '`' && fence[2].includes('`'))) return true;
+    opening = fence[1];
+    return false;
+  }).join('\n');
+}
 
 /**
  * Remove markdown elements from text
  */
 const stripMarkdown = (text: string): string => {
-  return text
+  return withoutFencedCode(text)
+    // Remove images before processing links.
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '')
     // Remove headers
     .replace(/^#{1,6}\s+.+$/gm, '')
     // Remove links
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     // Remove inline code
     .replace(/`[^`]+`/g, '')
-    // Remove code blocks
-    .replace(/```[\s\S]*?```/g, '')
     // Remove tables
     .replace(/^\|.+\|$/gm, '')
-    .replace(/^[-|].+$/gm, '')
     // Remove bold and italic
     .replace(/[*_]{1,3}([^*_]+)[*_]{1,3}/g, '$1')
-    // Remove images
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '')
     // Remove blockquotes
     .replace(/^>\s+.+$/gm, '')
     // Remove horizontal rules
@@ -55,8 +57,8 @@ const stripMarkdown = (text: string): string => {
  * @returns The extracted summary
  */
 export const extractSummary = (content: string, maxLength = 300): string => {
-  // Remove frontmatter, markdown elements, and HTML tags
-  const cleanContent = stripHtml(stripMarkdown(stripFrontmatter(content)));
+  // The article service has already separated the frontmatter.
+  const cleanContent = stripHtml(stripMarkdown(content));
 
   // Split into paragraphs and get the first non-empty one
   const paragraphs = cleanContent.split('\n\n');

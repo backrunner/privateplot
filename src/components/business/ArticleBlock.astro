@@ -1,0 +1,44 @@
+---
+import { formatDate, isValidDate, areDifferentDates } from '../../utils/date';
+import type { DateFormatOptions } from '../../utils/date';
+import { articlePath } from '../../utils/articlePage';
+import styles from './ArticleBlock.module.scss';
+
+interface Props {
+  title: string;
+  summary: string;
+  createdAt: Date;
+  updatedAt?: Date;
+  slug: string;
+  dateFormatOptions: DateFormatOptions;
+}
+
+const { title, summary, createdAt, updatedAt, slug, dateFormatOptions } = Astro.props;
+const showCreatedDate = isValidDate(createdAt);
+const showUpdatedDate = isValidDate(updatedAt) && areDifferentDates(createdAt, updatedAt);
+const href = articlePath(slug);
+---
+
+<article class={styles['article-block']}>
+  <div class={styles['article-block__title-wrapper']}>
+    <div class={styles['article-block__title-border']} />
+    <a href={href} data-article-link class={styles['article-block__title-link']}>
+      <h2 class={styles['article-block__title']}>{title}</h2>
+    </a>
+  </div>
+  <div class={styles['article-block__time-info']}>
+    {showUpdatedDate && updatedAt && (
+      <span class={styles['article-block__time-tag']}>Updated: {formatDate(updatedAt, dateFormatOptions)}</span>
+    )}
+    {showCreatedDate && showUpdatedDate && (
+      <span class={`${styles['article-block__time-tag']} ${styles['article-block__time-tag--desktop-only']}`}>Created: {formatDate(createdAt, dateFormatOptions)}</span>
+    )}
+    {showCreatedDate && !showUpdatedDate && (
+      <span class={styles['article-block__time-tag']}>{formatDate(createdAt, dateFormatOptions)}</span>
+    )}
+  </div>
+  <div class={styles['article-block__content']}>
+    <p class={styles['article-block__summary']}>{summary}</p>
+    <a href={href} data-article-link class={`pill ${styles['article-block__read-more']}`}>Read Full</a>
+  </div>
+</article>

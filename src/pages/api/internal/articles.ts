@@ -1,15 +1,12 @@
+import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
 import { ArticleService } from '../../../services/ArticleService';
 
-export const GET: APIRoute = async ({ request, locals }) => {
-  const articleService = new ArticleService(locals.runtime.env.DB);
-  const articles = await articleService.list();
+export const GET: APIRoute = async () => {
+  const articleService = new ArticleService(env.DB);
+  const articles = await articleService.listMetadata();
 
-  const sortedArticles = articles.sort((a, b) =>
-    new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime()
-  );
-
-  const simplifiedArticles = sortedArticles.map(article => ({
+  const simplifiedArticles = articles.map(article => ({
     id: article.id,
     title: article.title,
     createdAt: new Date(article.createdDate).toISOString(),

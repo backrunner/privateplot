@@ -1,0 +1,142 @@
+---
+import ArticleBlock from "./ArticleBlock.astro";
+import type { ArticleService } from "../../services/ArticleService";
+import { nextArticlePage } from "../../utils/articlePage";
+import type { DateFormatOptions } from "../../utils/date";
+import "./ArticleList.scss";
+
+interface Props {
+  items: Awaited<ReturnType<ArticleService["listPage"]>>["items"];
+  page: number;
+  hasMore: boolean;
+  dateFormatOptions: DateFormatOptions;
+}
+
+const { items, page, hasMore, dateFormatOptions } = Astro.props;
+---
+
+<article-feed class="article-list">
+  <div class="article-list__container" data-items>
+    {items.map(({ title, summary, createdDate, updatedDate, slug }) => (
+      <ArticleBlock
+        title={title}
+        summary={summary}
+        createdAt={createdDate}
+        updatedAt={updatedDate}
+        slug={slug}
+        dateFormatOptions={dateFormatOptions}
+      />
+    ))}
+    {!items.length && (
+      <div class="empty-state">
+        <p>No articles found</p>
+        <p>Check back later for new content</p>
+      </div>
+    )}
+  </div>
+  <nav class="article-list__pagination" aria-label="Article pages">
+    {page > 1 && <a href={page === 2 ? "/" : `/?page=${page - 1}`} class="pill">Previous page</a>}
+    {hasMore && <a href={nextArticlePage(page, items[items.length - 1])} class="pill" data-next>Load more articles</a>}
+  </nav>
+  <p class="article-list__status" data-status role="status" hidden></p>
+</article-feed>
+
+<script type="speculationrules" is:inline>
+  {
+    "prefetch": [{
+      "where": { "selector_matches": "article-feed a[data-article-link]" },
+      "eagerness": "moderate"
+    }]
+  }
+</script>
+
+<script>
+  class ArticleFeed extends HTMLElement {
+    connectedCallback() {
+      if (!HTMLScriptElement.supports?.("speculationrules")) {
+        let hoverTimer: ReturnType<typeof setTimeout>;
+        const prefetched = new Set<string>();
+        const cancelPrefetch = () => clearTimeout(hoverTimer);
+        const prefetch = (href: string) => {
+          const { connection } = navigator as Navigator & {
+            connection?: { saveData?: boolean; effectiveType?: string };
+          };
+          if (!navigator.onLine || connection?.saveData || connection?.effectiveType?.endsWith("2g") || prefetched.has(href)) return;
+
+          prefetched.add(href);
+          void fetch(href, { priority: "low" }).catch(() => prefetched.delete(href));
+        };
+        const queuePrefetch = (event: Event) => {
+          if (!(event.target instanceof Element)) return;
+          const link = event.target.closest<HTMLAnchorElement>("a[data-article-link]");
+          if (!link || (event instanceof MouseEvent && event.relatedTarget instanceof Node && link.contains(event.relatedTarget))) return;
+
+          cancelPrefetch();
+          hoverTimer = setTimeout(() => prefetch(link.href), 100);
+          link.addEventListener("mouseleave", cancelPrefetch, { once: true });
+          link.addEventListener("focusout", cancelPrefetch, { once: true });
+        };
+        this.addEventListener("mouseover", queuePrefetch);
+        this.addEventListener("focusin", queuePrefetch);
+      }
+
+      const items = this.querySelector<HTMLElement>("[data-items]");
+      const status = this.querySelector<HTMLElement>("[data-status]");
+      let next = this.querySelector<HTMLAnchorElement>("[data-next]");
+      if (!items || !status || !next) return;
+
+      let loading = false;
+      const observer = typeof IntersectionObserver === "undefined" ? undefined : new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) void loadNext();
+      }, { rootMargin: "160px 0px" });
+
+      const loadNext = async () => {
+        if (!next || loading) return;
+        loading = true;
+        observer?.unobserve(next);
+        status.hidden = false;
+        status.textContent = "Loading more articles…";
+
+        try {
+          const response = await fetch(next.href);
+          if (response.status === 404) {
+            next.remove();
+            next = null;
+            status.textContent = "No more articles";
+            return;
+          }
+          if (!response.ok) throw new Error("Article page request failed");
+
+          const page = new DOMParser().parseFromString(await response.text(), "text/html");
+          const moreItems = page.querySelector("article-feed [data-items]");
+          if (!moreItems?.children.length) throw new Error("Article page is empty");
+
+          const count = moreItems.children.length;
+          while (moreItems.firstElementChild) items.appendChild(moreItems.firstElementChild);
+          const nextHref = page.querySelector("article-feed [data-next]")?.getAttribute("href");
+          if (nextHref) {
+            next.href = nextHref;
+            observer?.observe(next);
+          } else {
+            next.remove();
+            next = null;
+          }
+          status.textContent = `${count} more articles loaded`;
+        } catch {
+          status.textContent = "Could not load more articles. Try again.";
+        } finally {
+          loading = false;
+        }
+      };
+
+      next.addEventListener("click", event => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        void loadNext();
+      });
+      observer?.observe(next);
+    }
+  }
+
+  customElements.define("article-feed", ArticleFeed);
+</script>

@@ -1,64 +1,45 @@
-import type { APIContext, APIRoute } from 'astro';
-import { z } from 'zod';
+import { env } from 'cloudflare:workers';
+import type { APIRoute } from 'astro';
+import { z } from 'astro/zod';
 import { ArticleService } from '../../../services/ArticleService';
+
+import { handleApiError } from '../../../utils/api';
 
 // Validation schemas
 const createArticleSchema = z.object({
-  title: z.string().min(1, 'Title is required'),
+  title: z.string().trim().min(1, 'Title is required'),
   content: z.string().min(1, 'Content is required'),
-  slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Slug must be URL friendly').optional(),
+  slug: z.string().regex(/^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u, 'Slug must be URL friendly').optional(),
   summary: z.string().optional(),
 });
 
 const updateArticleSchema = z.object({
-  title: z.string().min(1, 'Title is required').optional(),
+  title: z.string().trim().min(1, 'Title is required').optional(),
   content: z.string().optional(),
   summary: z.string().optional(),
-});
+}).refine(data => Object.keys(data).length > 0, 'At least one field is required');
 
 const idParamSchema = z.object({
-  id: z.string()
+  id: z.string().min(1)
 });
 
-// Error handler
-const handleError = (error: unknown) => {
-  if (error instanceof z.ZodError) {
-    return new Response(JSON.stringify({
-      error: 'Validation Error',
-      details: error.errors
-    }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' }
-    });
-  }
-
-  console.error('API Error:', error);
-  return new Response(JSON.stringify({
-    error: 'Internal Server Error'
-  }), {
-    status: 500,
-    headers: { 'Content-Type': 'application/json' }
-  });
-};
-
-export const PUT: APIRoute = async ({ request, locals }: APIContext) => {
+export const PUT: APIRoute = async ({ request }) => {
   try {
     const data = await request.json();
     const validatedData = createArticleSchema.parse(data);
 
-    const articleService = new ArticleService(locals.runtime.env.DB);
+    const articleService = new ArticleService(env.DB);
     const article = await articleService.create(validatedData);
 
-    return new Response(JSON.stringify(article), {
-      status: 201,
-      headers: { 'Content-Type': 'application/json' }
-    });
+    return article
+      ? Response.json(article, { status: 201 })
+      : Response.json({ error: 'Article slug already exists' }, { status: 409 });
   } catch (error) {
-    return handleError(error);
+    return handleApiError(error);
   }
 };
 
-export const PATCH: APIRoute = async ({ request, locals }: APIContext) => {
+export const PATCH: APIRoute = async ({ request }) => {
   try {
     const url = new URL(request.url);
     const id = url.searchParams.get('id');
@@ -67,7 +48,7 @@ export const PATCH: APIRoute = async ({ request, locals }: APIContext) => {
     const data = await request.json();
     const validatedData = updateArticleSchema.parse(data);
 
-    const articleService = new ArticleService(locals.runtime.env.DB);
+    const articleService = new ArticleService(env.DB);
     const article = await articleService.update(validatedId, validatedData);
 
     if (!article) {
@@ -84,17 +65,17 @@ export const PATCH: APIRoute = async ({ request, locals }: APIContext) => {
       headers: { 'Content-Type': 'application/json' }
     });
   } catch (error) {
-    return handleError(error);
+    return handleApiError(error);
   }
 };
 
-export const DELETE: APIRoute = async ({ request, locals }: APIContext) => {
+export const DELETE: APIRoute = async ({ request }) => {
   try {
     const url = new URL(request.url);
     const id = url.searchParams.get('id');
     const { id: validatedId } = idParamSchema.parse({ id });
 
-    const articleService = new ArticleService(locals.runtime.env.DB);
+    const articleService = new ArticleService(env.DB);
     const success = await articleService.delete(validatedId);
 
     if (!success) {
@@ -108,6 +89,6 @@ export const DELETE: APIRoute = async ({ request, locals }: APIContext) => {
 
     return new Response(null, { status: 204 });
   } catch (error) {
-    return handleError(error);
+    return handleApiError(error);
   }
 };

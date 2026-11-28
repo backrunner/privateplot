@@ -1,107 +1,128 @@
 ---
+import { env } from 'cloudflare:workers';
 
-import { useConstsWithRuntime } from '../consts';
+import { getSiteConfig } from '../consts';
 import Page from '../components/layout/Page.astro';
 import FriendLink from '../components/business/FriendLink.astro';
-import type { FriendLink as FriendLinkType } from '../db/schema';
 import { FriendLinkService } from '../services/FriendLinkService';
 
-const { FRIEND_LINKS_TITLE, FRIEND_LINKS_DESCRIPTION } = useConstsWithRuntime(Astro.locals.runtime);
-const friendLinkService = new FriendLinkService(Astro.locals.runtime.env.DB);
-const friendLinks = await friendLinkService.getActive();
+const { SITE_TITLE, FRIEND_LINKS_TITLE, FRIEND_LINKS_DESCRIPTION } = getSiteConfig(env);
+const friendLinks = await new FriendLinkService(env.DB).getActive();
+const pageTitle = `${FRIEND_LINKS_TITLE} - ${SITE_TITLE}`;
+const canonicalURL = new URL('/links', Astro.site);
 
 // Set cache headers for edge caching
 Astro.response.headers.set('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
 ---
 
 <Page>
-  <div class="links-container">
+  <Fragment slot="meta">
+    <title>{pageTitle}</title>
+    <meta name="description" content={FRIEND_LINKS_DESCRIPTION} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={canonicalURL.href} />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={FRIEND_LINKS_DESCRIPTION} />
+    <meta property="og:site_name" content={SITE_TITLE} />
+    <link rel="canonical" href={canonicalURL.href} />
+  </Fragment>
+
+  <section class="links">
+    <header class="links__header">
+      <h1 class="links__title">{FRIEND_LINKS_TITLE}</h1>
+      <p class="links__description">{FRIEND_LINKS_DESCRIPTION}</p>
+    </header>
 
     {friendLinks.length > 0 ? (
-      <div class="links-header">
-        <h1 class="links-title">{FRIEND_LINKS_TITLE}</h1>
-        <p class="links-description">{FRIEND_LINKS_DESCRIPTION}</p>
-      </div>
-      <div class="links-grid">
-        {friendLinks.map((link: FriendLinkType) => (
-          <FriendLink
-            name={link.name}
-            url={link.url}
-            description={link.description}
-            avatar={link.avatar}
-            status={link.status}
-          />
+      <ul class="links__grid">
+        {friendLinks.map(link => (
+          <li>
+            <FriendLink name={link.name} url={link.url} description={link.description} avatar={link.avatar} />
+          </li>
         ))}
-      </div>
+      </ul>
     ) : (
-      <div class="links-empty">
-        <p>No friend links found</p>
+      <div class="empty-state">
+        <p>No friend links yet</p>
         <p>Check back later for new links</p>
       </div>
     )}
-  </div>
+  </section>
 </Page>
 
 <style lang="scss">
-  .links-container {
-    margin: 0 auto;
-  }
-
-  .links-header {
-    text-align: center;
-    margin-bottom: 3rem;
-  }
-
-  .links-title {
-    font-size: 2.5rem;
-    font-weight: 700;
-    margin-bottom: 1rem;
-    background: linear-gradient(to right, #a78bfa, #818cf8);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-  }
-
-  .links-description {
-    font-size: 1.1rem;
-    color: rgba(255, 255, 255, 0.8);
-    margin: 0;
-  }
-
-  .links-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: 2rem;
+  .links {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
     margin-top: 1.25rem;
 
-    @media (max-width: 640px) {
-      grid-template-columns: 1fr;
+    @media (max-width: 540px) {
+      gap: 1rem;
     }
   }
 
-  .links-empty {
-    position: relative;
+  .links__header {
+    padding: 2rem 2.5rem;
+    border-radius: var(--block-radius);
     background: var(--block-bg);
-    backdrop-filter: blur(1.5rem);
-    border-radius: 2rem;
-    padding: 1.5rem;
-    box-sizing: border-box;
-    transition: all 0.3s ease;
-    text-align: left;
-    margin-top: 1.25rem;
-    user-select: none;
+    backdrop-filter: var(--block-blur);
+    box-shadow: var(--block-shadow);
 
-    p {
-      margin: 0.5rem 0;
+    @media (max-width: 540px) {
+      padding: 1.25rem;
+      border-radius: var(--block-radius-sm);
+    }
+  }
 
-      &:first-child {
-        font-size: 1.25rem;
-        font-weight: 500;
-        color: var(--text-80);
-      }
+  .links__title {
+    position: relative;
+    margin: 0 0 0.75rem;
+    padding-left: 1rem;
+    font-size: 1.75rem;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: -0.02em;
 
-      &:last-child {
-        color: var(--text-60);
-      }
+    &::before {
+      content: '';
+      position: absolute;
+      top: 20%;
+      left: 0;
+      width: 4px;
+      height: 60%;
+      border-radius: 2px;
+      background: var(--accent-bar);
+    }
+
+    @media (max-width: 540px) {
+      padding-left: 0.75rem;
+      font-size: 1.35rem;
+    }
+  }
+
+  .links__description {
+    margin: 0;
+    padding-left: 1rem;
+    color: var(--text-60);
+    line-height: 1.6;
+
+    @media (max-width: 540px) {
+      padding-left: 0.75rem;
+      font-size: 0.9rem;
+    }
+  }
+
+  .links__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+    gap: 1.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    @media (max-width: 540px) {
+      gap: 1rem;
     }
   }
 </style>

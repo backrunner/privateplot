@@ -1,0 +1,466 @@
+// Styles for article HTML rendered by src/utils/markdown.ts.
+// Rendered HTML is stored with each article, so these rules also cover markup from earlier renderer versions.
+
+$mobile: 540px;
+$link-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E");
+$check-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23191a1b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E");
+
+.markdown-content {
+  color: var(--text-90);
+  font-size: 1.05rem;
+  line-height: 1.8;
+  overflow-wrap: break-word;
+
+  @media (max-width: $mobile) {
+    font-size: 1rem;
+    line-height: 1.7;
+  }
+
+  > :first-child {
+    margin-top: 0;
+  }
+
+  > :last-child {
+    margin-bottom: 0;
+  }
+
+  // Headings
+
+  h1, h2, h3, h4, h5, h6 {
+    color: var(--text);
+    font-weight: 600;
+    scroll-margin-top: 1.5rem;
+  }
+
+  h1 {
+    font-size: 1.5rem;
+    font-weight: 700;
+    margin: 2.5rem 0 1.25rem;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+
+    @media (max-width: $mobile) {
+      font-size: 1.25rem;
+      margin: 2rem 0 1rem;
+    }
+  }
+
+  h2 {
+    font-size: 1.35rem;
+    margin: 2.25rem 0 1rem;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+
+    @media (max-width: $mobile) {
+      font-size: 1.15rem;
+      margin: 1.75rem 0 0.875rem;
+    }
+  }
+
+  h3 {
+    font-size: 1.2rem;
+    margin: 2rem 0 0.875rem;
+    line-height: 1.4;
+
+    @media (max-width: $mobile) {
+      font-size: 1.1rem;
+      margin: 1.5rem 0 0.75rem;
+    }
+  }
+
+  h4 {
+    font-size: 1.1rem;
+    margin: 1.5rem 0 0.75rem;
+    line-height: 1.5;
+
+    @media (max-width: $mobile) {
+      font-size: 1.05rem;
+      margin: 1.25rem 0 0.625rem;
+    }
+  }
+
+  h5 {
+    font-size: 1.05rem;
+    margin: 1.25rem 0 0.5rem;
+
+    @media (max-width: $mobile) {
+      font-size: 1rem;
+      margin: 1rem 0 0.5rem;
+    }
+  }
+
+  h6 {
+    font-size: 1rem;
+    margin: 1rem 0 0.5rem;
+    color: var(--text-80);
+
+    @media (max-width: $mobile) {
+      font-size: 0.95rem;
+      margin: 0.875rem 0 0.5rem;
+    }
+  }
+
+  .heading-anchor {
+    display: inline-block;
+    width: 0.8em;
+    height: 0.8em;
+    margin-left: 0.4em;
+    vertical-align: -0.05em;
+    background-color: var(--text-40);
+    -webkit-mask: $link-icon center / contain no-repeat;
+    mask: $link-icon center / contain no-repeat;
+    opacity: 0;
+    transition: opacity var(--transition), background-color var(--transition);
+
+    // Older renders contain an unused icon element
+    > i {
+      display: none;
+    }
+
+    &:hover {
+      background-color: var(--text-80);
+    }
+
+    &:focus-visible {
+      opacity: 1;
+    }
+
+    @media (hover: none) {
+      display: none;
+    }
+  }
+
+  :is(h1, h2, h3, h4, h5, h6):hover .heading-anchor {
+    opacity: 1;
+  }
+
+  // Text
+
+  p {
+    margin: 1.25em 0;
+
+    @media (max-width: $mobile) {
+      margin: 1em 0;
+    }
+  }
+
+  a:not(.heading-anchor) {
+    color: var(--text);
+    text-decoration: underline;
+    text-decoration-color: var(--text-40);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+    transition: text-decoration-color var(--transition);
+
+    &:hover {
+      text-decoration-color: var(--text-80);
+    }
+  }
+
+  strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  del, s {
+    color: var(--text-60);
+  }
+
+  mark {
+    padding: 0.05em 0.25em;
+    border-radius: 0.25em;
+    background: color-mix(in srgb, var(--warm) 22%, transparent);
+    color: var(--text);
+  }
+
+  kbd {
+    padding: 0.1em 0.45em;
+    border: 1px solid var(--line-strong);
+    border-bottom-width: 2px;
+    border-radius: 0.375rem;
+    background: var(--fill-1);
+    font-family: var(--font-mono);
+    font-size: 0.8em;
+  }
+
+  // Code
+
+  pre, code, samp {
+    font-family: var(--font-mono);
+  }
+
+  :not(pre) > code {
+    padding: 0.15em 0.4em;
+    margin: 0 0.1em;
+    border-radius: 0.375rem;
+    background: var(--fill-2);
+    color: var(--text);
+    font-size: 0.875em;
+  }
+
+  pre {
+    margin: 1.5rem 0;
+    padding: 1.125rem 1.25rem;
+    border: 1px solid var(--line);
+    border-radius: 1rem;
+    // Shiki writes its theme background inline; keep code blocks on the page palette
+    background-color: var(--code-bg) !important;
+    font-size: 0.875em;
+    line-height: 1.65;
+    tab-size: 2;
+    overflow-x: auto;
+
+    code {
+      font-size: inherit;
+    }
+
+    @media (max-width: $mobile) {
+      margin: 1.25rem 0;
+      padding: 0.875rem 1rem;
+      border-radius: 0.75rem;
+    }
+  }
+
+  // Blocks
+
+  blockquote,
+  .markdown-alert {
+    margin: 1.75rem 0;
+    padding: 0.875rem 1.25rem;
+    border-left: 3px solid var(--line-strong);
+    border-radius: 0.75rem;
+    background: var(--fill-1);
+
+    > :first-child {
+      margin-top: 0;
+    }
+
+    > :last-child {
+      margin-bottom: 0;
+    }
+
+    p {
+      margin: 0.75em 0;
+    }
+
+    @media (max-width: $mobile) {
+      margin: 1.5rem 0;
+      padding: 0.75rem 1rem;
+    }
+  }
+
+  blockquote {
+    color: var(--text-80);
+  }
+
+  .markdown-alert {
+    --alert: var(--text-60);
+    border-left-color: var(--alert);
+    background: color-mix(in srgb, var(--alert) 7%, transparent);
+
+    > .markdown-alert-title {
+      margin: 0 0 0.25em;
+    }
+
+    > .markdown-alert-title + * {
+      margin-top: 0;
+    }
+  }
+
+  .markdown-alert-note { --alert: #8fb4e6; }
+  .markdown-alert-tip { --alert: #8cc7a1; }
+  .markdown-alert-important { --alert: #b9a6e8; }
+  .markdown-alert-warning { --alert: #e3c08a; }
+  .markdown-alert-caution { --alert: #e69a92; }
+
+  .markdown-alert-title {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--alert);
+    font-weight: 600;
+
+    svg {
+      flex-shrink: 0;
+      fill: currentColor;
+    }
+  }
+
+  details {
+    margin: 1.25em 0;
+    padding: 0.75rem 1.25rem;
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    background: var(--fill-1);
+
+    > :last-child {
+      margin-bottom: 0;
+    }
+  }
+
+  summary {
+    color: var(--text);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  details[open] > summary {
+    margin-bottom: 0.75em;
+  }
+
+  hr {
+    height: 1px;
+    margin: 3rem 0;
+    border: none;
+    background: linear-gradient(90deg, transparent, var(--line-strong) 20%, var(--line-strong) 80%, transparent);
+
+    @media (max-width: $mobile) {
+      margin: 2rem 0;
+    }
+  }
+
+  // Lists
+
+  ul, ol {
+    margin: 1.25em 0;
+    padding-left: 1.5em;
+
+    @media (max-width: $mobile) {
+      margin: 1em 0;
+      padding-left: 1.25em;
+    }
+  }
+
+  li {
+    margin: 0.4em 0;
+    padding-left: 0.25em;
+
+    > p {
+      margin: 0.5em 0;
+    }
+
+    > ul, > ol {
+      margin: 0.4em 0;
+    }
+  }
+
+  li::marker {
+    color: var(--text-40);
+  }
+
+  ol > li::marker {
+    color: var(--text-60);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .contains-task-list {
+    padding-left: 0;
+    list-style: none;
+
+    .contains-task-list {
+      padding-left: 1.6em;
+    }
+  }
+
+  .task-list-item {
+    padding-left: 0;
+  }
+
+  .task-list-item-checkbox {
+    appearance: none;
+    width: 1em;
+    height: 1em;
+    margin: 0 0.6em 0 0;
+    vertical-align: -0.125em;
+    border: 1.5px solid var(--text-40);
+    border-radius: 0.3em;
+    pointer-events: none;
+
+    &:checked {
+      border-color: transparent;
+      background: var(--text-80) $check-icon center / 80% no-repeat;
+    }
+  }
+
+  // Media
+
+  img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 2rem auto;
+    border-radius: 1rem;
+    filter: brightness(0.92);
+
+    @media (max-width: $mobile) {
+      margin: 1.5rem auto;
+      border-radius: 0.75rem;
+    }
+  }
+
+  video, iframe {
+    max-width: 100%;
+    border: 0;
+    border-radius: 1rem;
+  }
+
+  // Tables
+
+  table {
+    display: block;
+    width: max-content;
+    max-width: 100%;
+    margin: 2rem 0;
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 0.95em;
+    line-height: 1.6;
+    font-variant-numeric: tabular-nums;
+
+    @media (max-width: $mobile) {
+      margin: 1.5rem 0;
+      font-size: 0.875em;
+    }
+  }
+
+  th, td {
+    padding: 0.625rem 1rem;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+
+    @media (max-width: $mobile) {
+      padding: 0.5rem 0.75rem;
+    }
+  }
+
+  th + th,
+  td + td {
+    border-left: 1px solid var(--line);
+  }
+
+  tr:last-child > td {
+    border-bottom: 0;
+  }
+
+  th {
+    background: var(--fill-2);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  tbody tr:nth-child(even) {
+    background: var(--fill-1);
+  }
+
+  // Math
+
+  .katex-display {
+    margin: 1.5rem 0;
+    padding: 0.25rem 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+}

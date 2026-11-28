@@ -1,20 +1,19 @@
+import { env } from 'cloudflare:workers';
 import type { APIContext, MiddlewareNext } from 'astro';
 
 export async function internalAuth(
-  { request, locals }: APIContext,
+  { request, routePattern }: APIContext,
   next: MiddlewareNext
 ) {
   // Check if the request is for an internal API
-  if (!request.url.includes('/api/internal/')) {
+  if (!routePattern.startsWith('/api/internal/')) {
     return next();
   }
 
   const authToken = request.headers.get('X-Internal-Auth-Token');
 
-  // First try to get token from Cloudflare env, then fall back to Astro env
   const expectedToken =
-    (locals.runtime?.env?.INTERNAL_AUTH_TOKEN as string) ||
-    import.meta.env.INTERNAL_AUTH_TOKEN;
+    "INTERNAL_AUTH_TOKEN" in env && typeof env.INTERNAL_AUTH_TOKEN === "string" ? env.INTERNAL_AUTH_TOKEN : undefined;
 
   if (!expectedToken) {
     console.error('INTERNAL_AUTH_TOKEN is not configured');

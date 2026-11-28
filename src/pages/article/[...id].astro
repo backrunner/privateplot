@@ -1,39 +1,35 @@
 ---
+import { env } from 'cloudflare:workers';
 import Page from '../../components/layout/Page.astro';
 import ArticleContent from '../../components/business/ArticleContent.astro';
 import { ArticleService } from '../../services/ArticleService';
-import { MarkdownRenderer } from '../../utils/markdown';
-import { useConstsWithRuntime } from '../../consts';
+import { getSiteConfig } from '../../consts';
+import { httpUrl } from '../../utils/url';
 
-const { SITE_TITLE } = useConstsWithRuntime(Astro.locals.runtime);
+const { SITE_TITLE } = getSiteConfig(env);
 
-// Get the article id from URL params
 const { id } = Astro.params;
 
-// Handle 404 if id is not provided
-if (!id) {
-	return Astro.redirect('/404');
-}
-
-// Get the article from database
-const articleService = new ArticleService(Astro.locals.runtime.env.DB);
-const article = await articleService.getBySlug(id);
+const articleService = new ArticleService(env.DB);
+const article = id && await articleService.getBySlug(id);
 
 // Handle 404 if article not found
 if (!article) {
-	return Astro.redirect('/404');
+	return Astro.rewrite('/404');
 }
 
-const markdownRenderer = MarkdownRenderer.getInstance();
-
-// Check if article contains KaTeX syntax
-const hasKaTeX = markdownRenderer.hasKaTeX(article.content);
-
-// Get the first image from content or use avatar as fallback
-const firstImage = markdownRenderer.getFirstImage(article.content) || '/avatar.png';
+// Older and imported rows may only have Markdown.
+let rendered = article.rendered;
+if (rendered === null) {
+  const { getMarkdownRenderer } = await import('../../utils/markdown');
+  rendered = (await getMarkdownRenderer()).render(article.content);
+}
+const hasKaTeX = rendered.includes('class="katex');
 
 // Get the canonical URL for the article
 const canonicalURL = new URL(Astro.url.pathname, Astro.site);
+const src = /<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']/i.exec(rendered)?.[1].replaceAll('&amp;', '&');
+const imageURL = httpUrl(src, canonicalURL) ?? new URL('/avatar.png', Astro.site);
 
 // Create a brief description from the content (first 160 characters)
 const description = article.content
@@ -49,8 +45,8 @@ const processedKeywords = Array.isArray(keywords)
     ? keywords
     : undefined;
 
-// Set cache headers for edge caching
-Astro.response.headers.set('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+// Reuse a recently prefetched article in the browser. Dates vary by request location.
+Astro.response.headers.set('Cache-Control', 'private, max-age=60');
 ---
 
 <Page>
@@ -59,7 +55,7 @@ Astro.response.headers.set('Cache-Control', 'public, s-maxage=3600, stale-while-
 		<meta name="description" content={description} />
 		<meta property="og:title" content={`${article.title} - ${SITE_TITLE}`} />
 		<meta property="og:description" content={description} />
-		<meta property="og:image" content={new URL(firstImage, Astro.site)} />
+		<meta property="og:image" content={imageURL} />
 		<meta property="og:url" content={canonicalURL} />
 		<meta property="og:type" content="article" />
 		<meta property="article:published_time" content={article.createdDate.toISOString()} />
@@ -75,19 +71,18 @@ Astro.response.headers.set('Cache-Control', 'public, s-maxage=3600, stale-while-
 		<meta name="twitter:card" content="summary_large_image" />
 		<meta name="twitter:title" content={`${article.title} - ${SITE_TITLE}`} />
 		<meta name="twitter:description" content={description} />
-		<meta name="twitter:image" content={new URL(firstImage, Astro.site)} />
+		<meta name="twitter:image" content={imageURL} />
 		<link rel="canonical" href={canonicalURL} />
     {hasKaTeX && (
-			<link rel="stylesheet" href="/css/katex.min.css">
+			<link rel="stylesheet" href="/katex/katex.min.css">
 		)}
 	</Fragment>
 	<ArticleContent
 		title={article.title}
 		createdDate={article.createdDate}
 		updatedDate={article.updatedDate}
-		meta={article.meta}
 		slug={article.slug}
 	>
-		<div class="markdown-content" set:html={article.rendered} />
+		<div class="markdown-content" set:html={rendered} />
 	</ArticleContent>
 </Page>

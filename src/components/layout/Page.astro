@@ -2,16 +2,10 @@
 import { pwaAssetsHead } from 'virtual:pwa-assets/head';
 
 import Spotlight from '../effect/Spotlight.astro';
-import Miscellaneous from '../effect/Miscellaneous.astro';
 import Header from './Header.astro';
 import Footer from './Footer.astro';
-import { useConstsWithRuntime } from '../../consts';
 import '../../styles/global.scss';
 
-const { AVATAR_URL } = useConstsWithRuntime(Astro.locals.runtime);
-
-// General cache settings
-Astro.response.headers.set('Cache-Control', 'public, max-age=3600');
 ---
 
 <html lang="en">
@@ -19,7 +13,8 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=3600');
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <slot name="meta" />
-    <script src="/src/pwa.ts"></script>
+    {import.meta.env.PROD && <link rel="manifest" href="/manifest.webmanifest" />}
+
     { pwaAssetsHead.themeColor && <meta name="theme-color" content={pwaAssetsHead.themeColor.content} /> }
     { pwaAssetsHead.links.map(link => (
         <link {...link} />
@@ -27,14 +22,14 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=3600');
   </head>
   <body>
     <div class="page-container">
-      <Header transition:persist />
+      <Header />
       <main>
         <slot />
       </main>
       <Footer />
     </div>
     <slot name="body-end" />
-    <Miscellaneous />
+    <script src="../../pwa.ts"></script>
     <Spotlight />
   </body>
 </html>
@@ -43,14 +38,20 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=3600');
   .page-container {
     width: 100%;
     max-width: 1000px;
-    height: max-content;
+    min-height: 100vh;
+    min-height: 100dvh;
     margin: 0 auto;
     position: relative;
+    display: flex;
+    flex-direction: column;
     overflow-x: hidden;
-    overflow-y: overlay;
     padding: 1.5rem 0;
     box-sizing: border-box;
     z-index: 10;
+  }
+
+  main {
+    flex: 1;
   }
 
   @media screen and (max-width: 1000px) {

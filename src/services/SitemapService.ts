@@ -1,11 +1,7 @@
 import { ArticleService } from './ArticleService';
-import { CacheService } from './CacheService';
-import { EventBus } from '../utils/eventbus';
+import { cachedXml } from './CacheService';
+import { articlePath } from '../utils/articlePage';
 import { XMLValidator } from '../utils/xml';
-
-export const SITEMAP_EVENTS = {
-  CACHE_INVALIDATED: 'sitemap:cache:invalidated',
-} as const;
 
 /**
  * Interface for static page entries in the sitemap
@@ -22,18 +18,11 @@ export interface StaticPage {
 }
 
 export class SitemapService {
-  private static instance: SitemapService;
-  private cache: CacheService;
   private articleService: ArticleService;
-  private eventBus: EventBus;
-  private readonly env: Env;
   private staticPages: StaticPage[];
 
-  private constructor(env: Env) {
-    this.cache = new CacheService('sitemap');
+  public constructor(env: Env) {
     this.articleService = new ArticleService(env.DB);
-    this.eventBus = EventBus.getInstance();
-    this.env = env;
 
     // Default static pages
     this.staticPages = [
@@ -41,73 +30,22 @@ export class SitemapService {
         path: '/',
         priority: 1.0,
         changefreq: 'daily',
-        lastmod: new Date()
+      },
+      {
+        path: '/links',
+        priority: 0.5,
+        changefreq: 'monthly',
       },
     ];
-
-    // Listen to sitemap cache invalidation events
-    this.eventBus.on(SITEMAP_EVENTS.CACHE_INVALIDATED, () => {
-      this.invalidateCache();
-    });
   }
 
-  public static getInstance(env: Env): SitemapService {
-    if (!SitemapService.instance) {
-      SitemapService.instance = new SitemapService(env);
-    }
-    return SitemapService.instance;
-  }
-
-  private async invalidateCache(): Promise<void> {
-    await this.cache.delete('sitemap');
-  }
-
-  /**
-   * Generate the XML sitemap
-   * @param siteUrl The base URL of the site
-   * @returns Response containing the XML sitemap
-   */
   public async generateSitemap(siteUrl: URL): Promise<Response> {
-    const cachedSitemap = await this.cache.get<string>('sitemap');
-    if (cachedSitemap) {
-      // Validate the cached XML before returning it
-      if (XMLValidator.isValid(cachedSitemap, {
-        rootElement: 'urlset',
-        logPrefix: 'Sitemap'
-      })) {
-        return new Response(cachedSitemap, {
-          headers: {
-            'Content-Type': 'application/xml',
-          },
-        });
-      } else {
-        // If cached XML is invalid, invalidate the cache
-        console.warn('Invalid Sitemap XML found in cache, regenerating...');
-        await this.invalidateCache();
-      }
-    }
-
-    // Get all articles (metadata only)
-    const articles = await this.articleService.listMetadata();
-
-    // Generate sitemap XML
-    const sitemap = this.generateSitemapXML(siteUrl, articles);
-
-    // Validate and cache the sitemap
-    if (XMLValidator.isValid(sitemap, {
-      rootElement: 'urlset',
-      logPrefix: 'Sitemap'
-    })) {
-      await this.cache.set('sitemap', sitemap, 3600); // Cache for 1 hour
-    } else {
-      console.error('Generated Sitemap XML is invalid, not caching');
-    }
-
-    return new Response(sitemap, {
-      headers: {
-        'Content-Type': 'application/xml',
-      },
-    });
+    const articles = (await this.articleService.listMetadata()).map(({ slug, updatedDate }) => ({ slug, updatedDate }));
+    return cachedXml('sitemap', siteUrl, [siteUrl, this.staticPages, articles], () =>
+      new Response(this.generateSitemapXML(siteUrl, articles), {
+        headers: { 'Content-Type': 'application/xml' },
+      })
+    );
   }
 
   /**
@@ -116,7 +54,7 @@ export class SitemapService {
    * @param articles List of articles to include in the sitemap
    * @returns XML string of the sitemap
    */
-  private generateSitemapXML(siteUrl: URL, articles: any[]): string {
+  private generateSitemapXML(siteUrl: URL, articles: { slug: string; updatedDate: Date }[]): string {
     const xmlHeader = '<?xml version="1.0" encoding="UTF-8"?>';
     const urlsetOpen = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">';
     const urlsetClose = '</urlset>';
@@ -139,13 +77,13 @@ export class SitemapService {
 
     // Add article pages
     for (const article of articles) {
-      const url = new URL(`/article/${article.slug}/`, siteUrl).toString();
-      const lastmod = article.updatedDate || article.createdDate;
+      const url = new URL(articlePath(article.slug) + '/', siteUrl).toString();
+      const lastmod = article.updatedDate;
 
       urlEntries += `
   <url>
     <loc>${XMLValidator.escape(url)}</loc>
-    <lastmod>${new Date(lastmod).toISOString()}</lastmod>
+    <lastmod>${lastmod.toISOString()}</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.6</priority>
   </url>`;
