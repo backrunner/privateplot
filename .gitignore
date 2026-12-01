@@ -20,6 +20,7 @@ pnpm-debug.log*
 .dev.vars
 .dev.vars.*
 public/katex/
+public/og-assets/
 
 # macOS-specific files
 .DS_Store

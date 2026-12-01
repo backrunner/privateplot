@@ -1,6 +1,7 @@
 import { defineMiddleware, sequence } from 'astro:middleware';
 import { internalAuth } from './middleware/internalAuth';
 import { cors } from './middleware/cors';
+import { seoHeaders } from './middleware/seo';
 
-// Create a middleware sequence that runs cors first, then internalAuth
-export const onRequest = defineMiddleware(sequence(cors, internalAuth));
+// Run SEO canonical redirects/headers first, then CORS and internal auth
+export const onRequest = defineMiddleware(sequence(seoHeaders, cors, internalAuth));

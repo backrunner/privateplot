@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
 import { SitemapService } from '../services/SitemapService';
+import { getSiteUrl } from '../utils/seo';
 
 /**
  * Generates the sitemap.xml file for the site
@@ -11,7 +12,7 @@ export const GET: APIRoute = async ({ site }) => {
     const sitemapService = new SitemapService(env);
 
     // Generate the sitemap using the SitemapService
-    return await sitemapService.generateSitemap(site!);
+    return await sitemapService.generateSitemap(getSiteUrl(env, site));
   } catch (error) {
     console.error('Error generating sitemap:', error);
 

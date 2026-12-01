@@ -1,17 +1,28 @@
 ---
 import { pwaAssetsHead } from 'virtual:pwa-assets/head';
+import type { SeoProps } from '../../utils/seo';
 
+import SeoHead from './SeoHead.astro';
 import Spotlight from '../effect/Spotlight.astro';
 import Header from './Header.astro';
 import Footer from './Footer.astro';
 import '../../styles/global.scss';
 
+interface Props {
+  seo?: SeoProps;
+  lang?: string;
+}
+
+const { seo, lang } = Astro.props;
+const resolvedLang = seo?.lang ?? lang ?? 'en';
 ---
 
-<html lang="en">
+<!DOCTYPE html>
+<html lang={resolvedLang}>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    {seo && <SeoHead {...seo} />}
     <slot name="meta" />
     {import.meta.env.PROD && <link rel="manifest" href="/manifest.webmanifest" />}
 

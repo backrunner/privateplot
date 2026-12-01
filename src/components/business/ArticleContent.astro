@@ -21,14 +21,26 @@ const dateFormatOptions = getDateOptionsFromCf(Astro.request.cf);
 <article class="article-content">
   <div class="prose">
     <div class="title-container">
-      <div class="title-border"></div>
+      <div class="title-border" aria-hidden="true"></div>
       <h1 class="title">{title}</h1>
     </div>
 
     <div class="meta">
-      {showUpdatedDate && updatedDate && <span class="date-capsule">Updated: {formatDate(updatedDate, dateFormatOptions)}</span>}
-      {showCreatedDate && !onlyCreatedDate && <span class="date-capsule date-capsule--desktop-only">Created: {formatDate(createdDate, dateFormatOptions)}</span>}
-      {onlyCreatedDate && <span class="date-capsule">{formatDate(createdDate, dateFormatOptions)}</span>}
+      {showUpdatedDate && updatedDate && (
+        <span class="date-capsule">
+          Updated: <time datetime={updatedDate.toISOString()}>{formatDate(updatedDate, dateFormatOptions)}</time>
+        </span>
+      )}
+      {showCreatedDate && !onlyCreatedDate && (
+        <span class="date-capsule date-capsule--desktop-only">
+          Created: <time datetime={createdDate.toISOString()}>{formatDate(createdDate, dateFormatOptions)}</time>
+        </span>
+      )}
+      {onlyCreatedDate && (
+        <span class="date-capsule">
+          <time datetime={createdDate.toISOString()}>{formatDate(createdDate, dateFormatOptions)}</time>
+        </span>
+      )}
     </div>
 
     <div class="content">

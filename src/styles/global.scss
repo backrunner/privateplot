@@ -105,6 +105,18 @@ a {
   }
 }
 
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
 /* Placeholder block for empty lists and missing pages */
 .empty-state {
   padding: 1.5rem;
@@ -113,12 +125,13 @@ a {
   backdrop-filter: var(--block-blur);
   user-select: none;
 
-  p {
+  p, h1 {
     margin: 0.5rem 0;
     color: var(--text-60);
   }
 
-  p:first-child {
+  p:first-child,
+  h1:first-child {
     font-size: 1.25rem;
     font-weight: 500;
     color: var(--text-80);

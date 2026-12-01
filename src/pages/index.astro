@@ -7,40 +7,112 @@ import { getSiteConfig } from '../consts';
 
 import Page from '../components/layout/Page.astro';
 import { getDateOptionsFromCf } from '../utils/date';
+import {
+  OG_IMAGE_HEIGHT,
+  OG_IMAGE_TYPE,
+  OG_IMAGE_WIDTH,
+  buildSiteOgPayload,
+  buildVersionedOgUrl,
+  computeOgFingerprint,
+  getOgCacheVersion,
+  siteOgPath,
+} from '../utils/og';
+import { buildHomeJsonLd, getSiteUrl, normalizeTagList } from '../utils/seo';
 
-const { SITE_TITLE, SITE_DESCRIPTION, SITE_KEYWORDS } = getSiteConfig(env);
+const {
+  SITE_TITLE,
+  SITE_DESCRIPTION,
+  SITE_KEYWORDS,
+  SITE_AUTHOR,
+  SITE_LANG,
+  SITE_TWITTER,
+  AVATAR_URL,
+} = getSiteConfig(env);
 
+const siteUrl = getSiteUrl(env, Astro.site);
 const page = readArticlePage(Astro.url);
 const articleService = new ArticleService(env.DB);
-const { items, hasMore } = await articleService.listPage(page, { before: readArticleCursor(Astro.url) });
+const { items, hasMore, total } = await articleService.listPage(page, {
+  before: readArticleCursor(Astro.url),
+  includeTotal: true,
+});
 
-if (page > 1 && !items.length) {
+const isNotFound = page > 1 && !items.length;
+if (isNotFound) {
   Astro.response.status = 404;
 }
 
 const dateFormatOptions = getDateOptionsFromCf(Astro.request.cf);
-const canonicalURL = new URL('/', Astro.site);
-if (page > 1) canonicalURL.searchParams.set('page', String(page));
+const canonicalUrl = new URL('/', siteUrl);
+if (page > 1) canonicalUrl.searchParams.set('page', String(page));
+
+const prevUrl = !isNotFound && page > 1
+  ? new URL(page === 2 ? '/' : `/?page=${page - 1}`, siteUrl)
+  : undefined;
+const nextUrl = !isNotFound && hasMore
+  ? new URL(`/?page=${page + 1}`, siteUrl)
+  : undefined;
+
+const pageTitle = isNotFound
+  ? `Page not found - ${SITE_TITLE}`
+  : page > 1
+    ? `Page ${page} - ${SITE_TITLE}`
+    : SITE_TITLE;
+const pageDescription = page > 1 ? `${SITE_DESCRIPTION} (Page ${page})` : SITE_DESCRIPTION;
+const keywords = normalizeTagList(SITE_KEYWORDS);
+
+const jsonLd = isNotFound
+  ? undefined
+  : buildHomeJsonLd({
+      siteUrl,
+      canonicalUrl,
+      siteTitle: SITE_TITLE,
+      siteDescription: SITE_DESCRIPTION,
+      author: SITE_AUTHOR,
+      lang: SITE_LANG,
+      articles: items,
+    });
+
+const ogFingerprint = isNotFound
+  ? undefined
+  : await computeOgFingerprint(buildSiteOgPayload({
+      siteTitle: SITE_TITLE,
+      description: SITE_DESCRIPTION,
+      author: SITE_AUTHOR,
+      siteUrl,
+      avatarUrl: AVATAR_URL,
+      articleCount: total,
+      cacheVersion: getOgCacheVersion(env),
+    }));
+const ogImage = ogFingerprint ? buildVersionedOgUrl(siteOgPath(), siteUrl, ogFingerprint) : undefined;
 
 Astro.response.headers.set('Cache-Control', 'private, max-age=0, must-revalidate');
-
 ---
 
-<Page>
-  <Fragment slot="meta">
-    <title>{SITE_TITLE}</title>
-    <meta name="description" content={SITE_DESCRIPTION} />
-    <meta name="keywords" content={SITE_KEYWORDS} />
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content={canonicalURL.href} />
-    <meta property="og:title" content={SITE_TITLE} />
-    <meta property="og:description" content={SITE_DESCRIPTION} />
-    <meta property="og:site_name" content={SITE_TITLE} />
-    <meta property="twitter:card" content="summary_large_image" />
-    <meta property="twitter:url" content={canonicalURL.href} />
-    <meta property="twitter:title" content={SITE_TITLE} />
-    <meta property="twitter:description" content={SITE_DESCRIPTION} />
-    <link rel="canonical" href={canonicalURL.href} />
-  </Fragment>
+<Page
+  seo={{
+    title: pageTitle,
+    description: pageDescription,
+    keywords,
+    author: SITE_AUTHOR,
+    canonicalUrl,
+    prevUrl,
+    nextUrl,
+    noindex: isNotFound,
+    ogType: 'website',
+    ogImage,
+    ogImageAlt: SITE_TITLE,
+    ogImageWidth: ogImage ? OG_IMAGE_WIDTH : undefined,
+    ogImageHeight: ogImage ? OG_IMAGE_HEIGHT : undefined,
+    ogImageType: ogImage ? OG_IMAGE_TYPE : undefined,
+    twitterCard: ogImage ? 'summary_large_image' : 'summary',
+    twitterHandle: SITE_TWITTER,
+    siteTitle: SITE_TITLE,
+    siteUrl,
+    lang: SITE_LANG,
+    jsonLd,
+  }}
+>
+  <h1 class="visually-hidden">{page > 1 ? `${SITE_TITLE} - Page ${page}` : SITE_TITLE}</h1>
   <ArticleList items={items} page={page} hasMore={hasMore} dateFormatOptions={dateFormatOptions} />
 </Page>

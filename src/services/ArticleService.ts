@@ -61,6 +61,14 @@ export class ArticleService {
   }
 
   /**
+   * Count total published articles.
+   */
+  public async count(): Promise<number> {
+    const [row] = await this.db.select({ total: count() }).from(articles);
+    return row?.total ?? 0;
+  }
+
+  /**
    * List all articles with metadata only (no content/rendered)
    * Use this for listing pages where full content is not needed
    */
@@ -145,14 +153,14 @@ export class ArticleService {
   }
 
   /**
-   * Delete an article by id
+   * Delete an article by id and return its deleted slug when found
    */
-  async delete(id: string): Promise<boolean> {
+  public async delete(id: string): Promise<string | undefined> {
     const results = await this.db
       .delete(articles)
       .where(eq(articles.id, id))
       .returning({ slug: articles.slug });
 
-    return results.length > 0;
+    return results[0]?.slug;
   }
 }

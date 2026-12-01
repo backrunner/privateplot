@@ -2,24 +2,36 @@
 import { env } from 'cloudflare:workers';
 import Page from "../components/layout/Page.astro";
 import { getSiteConfig } from '../consts';
+import { getSiteUrl } from '../utils/seo';
 
-const { SITE_TITLE } = getSiteConfig(env);
+const { SITE_TITLE, SITE_LANG } = getSiteConfig(env);
+const siteUrl = getSiteUrl(env, Astro.site);
 Astro.response.status = 404;
 ---
 
-<Page>
-  <Fragment slot="meta">
-    <title>{`Page not found - ${SITE_TITLE}`}</title>
-    <meta name="robots" content="noindex" />
-  </Fragment>
+<Page
+  seo={{
+    title: `Page not found - ${SITE_TITLE}`,
+    description: "The page you're looking for doesn't exist.",
+    noindex: true,
+    siteTitle: SITE_TITLE,
+    siteUrl,
+    lang: SITE_LANG,
+  }}
+>
   <div class="empty-state not-found">
-    <p>404 - Page not found</p>
+    <h1>404 - Page not found</h1>
     <p>The page you're looking for doesn't exist</p>
+    <a href="/" class="pill not-found__home">Back to home</a>
   </div>
 </Page>
 
 <style>
   .not-found {
     margin-top: 1.25rem;
+  }
+
+  .not-found__home {
+    margin-top: 1rem;
   }
 </style>

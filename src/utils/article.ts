@@ -51,6 +51,13 @@ const stripMarkdown = (text: string): string => {
 };
 
 /**
+ * Convert Markdown text to plain text without HTML tags or fenced code blocks
+ */
+export const stripMarkdownToPlainText = (text: string): string => {
+  return stripHtml(stripMarkdown(text));
+};
+
+/**
  * Extract summary from article content
  * @param content The article content
  * @param maxLength Maximum length of the summary (default: 300)
@@ -58,7 +65,7 @@ const stripMarkdown = (text: string): string => {
  */
 export const extractSummary = (content: string, maxLength = 300): string => {
   // The article service has already separated the frontmatter.
-  const cleanContent = stripHtml(stripMarkdown(content));
+  const cleanContent = stripMarkdownToPlainText(content);
 
   // Split into paragraphs and get the first non-empty one
   const paragraphs = cleanContent.split('\n\n');

@@ -5,27 +5,77 @@ import { getSiteConfig } from '../consts';
 import Page from '../components/layout/Page.astro';
 import FriendLink from '../components/business/FriendLink.astro';
 import { FriendLinkService } from '../services/FriendLinkService';
+import {
+  OG_IMAGE_HEIGHT,
+  OG_IMAGE_TYPE,
+  OG_IMAGE_WIDTH,
+  buildLinksOgPayload,
+  buildVersionedOgUrl,
+  computeOgFingerprint,
+  getOgCacheVersion,
+  linksOgPath,
+} from '../utils/og';
+import { buildLinksJsonLd, detectContentLang, getSiteUrl } from '../utils/seo';
 
-const { SITE_TITLE, FRIEND_LINKS_TITLE, FRIEND_LINKS_DESCRIPTION } = getSiteConfig(env);
+const {
+  SITE_TITLE,
+  SITE_AUTHOR,
+  SITE_LANG,
+  SITE_TWITTER,
+  AVATAR_URL,
+  FRIEND_LINKS_TITLE,
+  FRIEND_LINKS_DESCRIPTION,
+} = getSiteConfig(env);
 const friendLinks = await new FriendLinkService(env.DB).getActive();
+const siteUrl = getSiteUrl(env, Astro.site);
 const pageTitle = `${FRIEND_LINKS_TITLE} - ${SITE_TITLE}`;
-const canonicalURL = new URL('/links', Astro.site);
+const canonicalUrl = new URL('/links', siteUrl);
+const lang = detectContentLang(`${FRIEND_LINKS_TITLE} ${FRIEND_LINKS_DESCRIPTION}`, SITE_LANG);
+const ogFingerprint = await computeOgFingerprint(buildLinksOgPayload({
+  siteTitle: SITE_TITLE,
+  title: FRIEND_LINKS_TITLE,
+  description: FRIEND_LINKS_DESCRIPTION,
+  author: SITE_AUTHOR,
+  siteUrl,
+  avatarUrl: AVATAR_URL,
+  linkCount: friendLinks.length,
+  cacheVersion: getOgCacheVersion(env),
+}));
+const ogImage = buildVersionedOgUrl(linksOgPath(), siteUrl, ogFingerprint);
+const jsonLd = buildLinksJsonLd({
+  siteUrl,
+  canonicalUrl,
+  siteTitle: SITE_TITLE,
+  pageTitle: FRIEND_LINKS_TITLE,
+  description: FRIEND_LINKS_DESCRIPTION,
+  lang,
+  links: friendLinks,
+});
 
 // Set cache headers for edge caching
 Astro.response.headers.set('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
 ---
 
-<Page>
-  <Fragment slot="meta">
-    <title>{pageTitle}</title>
-    <meta name="description" content={FRIEND_LINKS_DESCRIPTION} />
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content={canonicalURL.href} />
-    <meta property="og:title" content={pageTitle} />
-    <meta property="og:description" content={FRIEND_LINKS_DESCRIPTION} />
-    <meta property="og:site_name" content={SITE_TITLE} />
-    <link rel="canonical" href={canonicalURL.href} />
-  </Fragment>
+<Page
+  seo={{
+    title: pageTitle,
+    description: FRIEND_LINKS_DESCRIPTION,
+    author: SITE_AUTHOR,
+    canonicalUrl,
+    ogType: 'website',
+    ogImage,
+    ogImageAlt: pageTitle,
+    ogImageWidth: OG_IMAGE_WIDTH,
+    ogImageHeight: OG_IMAGE_HEIGHT,
+    ogImageType: OG_IMAGE_TYPE,
+    twitterCard: 'summary_large_image',
+    twitterHandle: SITE_TWITTER,
+    siteTitle: SITE_TITLE,
+    siteUrl,
+    lang,
+    jsonLd,
+  }}
+>
 
   <section class="links">
     <header class="links__header">

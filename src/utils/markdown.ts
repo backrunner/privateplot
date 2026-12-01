@@ -55,6 +55,20 @@ async function createRenderer(): Promise<ReturnType<typeof MarkdownIt>> {
       + self.renderToken(tokens, idx, options);
   };
 
+  // Defer offscreen images in article bodies while keeping the first image eager for LCP
+  const defaultImageRule = md.renderer.rules.image;
+  const imageCounts = new WeakMap<object, number>();
+  md.renderer.rules.image = (tokens, idx, options, env, self) => {
+    const token = tokens[idx];
+    const seen = env && typeof env === 'object' ? (imageCounts.get(env) ?? 0) : 0;
+    if (env && typeof env === 'object') imageCounts.set(env, seen + 1);
+    if (!token.attrGet('decoding')) token.attrSet('decoding', 'async');
+    if (seen > 0 && !token.attrGet('loading')) token.attrSet('loading', 'lazy');
+    return defaultImageRule
+      ? defaultImageRule(tokens, idx, options, env, self)
+      : self.renderToken(tokens, idx, options);
+  };
+
   const highlighter = await createHighlighterCore({
     themes: [
        import('@shikijs/themes/github-dark'),

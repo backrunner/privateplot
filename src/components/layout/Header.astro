@@ -3,11 +3,12 @@ import { env } from 'cloudflare:workers';
 import { AVATAR_URL as DEFAULT_AVATAR_URL, getSiteConfig } from '../../consts';
 
 const { SITE_TITLE, AVATAR_URL } = getSiteConfig(env);
+const isHomePage = Astro.url.pathname === '/';
 const isLinksPage = /^\/links\/?$/.test(Astro.url.pathname);
 ---
 
 <header class="site-header">
-  <a href="/" class="left-section">
+  <a href="/" class="left-section" aria-current={isHomePage ? 'page' : undefined}>
     <div class="site-avatar">
       {AVATAR_URL === DEFAULT_AVATAR_URL ? (
         <img src="/avatar-96.webp" srcset="/avatar-96.webp 96w, /avatar-144.webp 144w"

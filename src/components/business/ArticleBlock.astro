@@ -21,24 +21,32 @@ const href = articlePath(slug);
 
 <article class={styles['article-block']}>
   <div class={styles['article-block__title-wrapper']}>
-    <div class={styles['article-block__title-border']} />
+    <div class={styles['article-block__title-border']} aria-hidden="true" />
     <a href={href} data-article-link class={styles['article-block__title-link']}>
       <h2 class={styles['article-block__title']}>{title}</h2>
     </a>
   </div>
   <div class={styles['article-block__time-info']}>
     {showUpdatedDate && updatedAt && (
-      <span class={styles['article-block__time-tag']}>Updated: {formatDate(updatedAt, dateFormatOptions)}</span>
+      <span class={styles['article-block__time-tag']}>
+        Updated: <time datetime={updatedAt.toISOString()}>{formatDate(updatedAt, dateFormatOptions)}</time>
+      </span>
     )}
     {showCreatedDate && showUpdatedDate && (
-      <span class={`${styles['article-block__time-tag']} ${styles['article-block__time-tag--desktop-only']}`}>Created: {formatDate(createdAt, dateFormatOptions)}</span>
+      <span class={`${styles['article-block__time-tag']} ${styles['article-block__time-tag--desktop-only']}`}>
+        Created: <time datetime={createdAt.toISOString()}>{formatDate(createdAt, dateFormatOptions)}</time>
+      </span>
     )}
     {showCreatedDate && !showUpdatedDate && (
-      <span class={styles['article-block__time-tag']}>{formatDate(createdAt, dateFormatOptions)}</span>
+      <span class={styles['article-block__time-tag']}>
+        <time datetime={createdAt.toISOString()}>{formatDate(createdAt, dateFormatOptions)}</time>
+      </span>
     )}
   </div>
   <div class={styles['article-block__content']}>
     <p class={styles['article-block__summary']}>{summary}</p>
-    <a href={href} data-article-link class={`pill ${styles['article-block__read-more']}`}>Read Full</a>
+    <a href={href} data-article-link class={`pill ${styles['article-block__read-more']}`}>
+      Read Full<span class="visually-hidden">: {title}</span>
+    </a>
   </div>
 </article>

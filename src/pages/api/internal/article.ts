@@ -2,8 +2,12 @@ import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
 import { z } from 'astro/zod';
 import { ArticleService } from '../../../services/ArticleService';
+import { IndexNowService } from '../../../services/IndexNowService';
+import { purgeOgTargets } from '../../../services/OgCacheService';
 
 import { handleApiError } from '../../../utils/api';
+import { articlePath } from '../../../utils/articlePage';
+import { getSiteUrl } from '../../../utils/seo';
 
 // Validation schemas
 const createArticleSchema = z.object({
@@ -23,7 +27,7 @@ const idParamSchema = z.object({
   id: z.string().min(1)
 });
 
-export const PUT: APIRoute = async ({ request }) => {
+export const PUT: APIRoute = async ({ request, site, locals }) => {
   try {
     const data = await request.json();
     const validatedData = createArticleSchema.parse(data);
@@ -31,15 +35,22 @@ export const PUT: APIRoute = async ({ request }) => {
     const articleService = new ArticleService(env.DB);
     const article = await articleService.create(validatedData);
 
-    return article
-      ? Response.json(article, { status: 201 })
-      : Response.json({ error: 'Article slug already exists' }, { status: 409 });
+    if (!article) {
+      return Response.json({ error: 'Article slug already exists' }, { status: 409 });
+    }
+
+    await purgeOgTargets(getSiteUrl(env, site), [
+      { kind: 'site' },
+      { kind: 'article', slug: article.slug },
+    ]);
+    new IndexNowService(env, site).notify([articlePath(article.slug), '/'], locals.cfContext);
+    return Response.json(article, { status: 201 });
   } catch (error) {
     return handleApiError(error);
   }
 };
 
-export const PATCH: APIRoute = async ({ request }) => {
+export const PATCH: APIRoute = async ({ request, site, locals }) => {
   try {
     const url = new URL(request.url);
     const id = url.searchParams.get('id');
@@ -60,6 +71,10 @@ export const PATCH: APIRoute = async ({ request }) => {
       });
     }
 
+    await purgeOgTargets(getSiteUrl(env, site), [
+      { kind: 'article', slug: article.slug },
+    ]);
+    new IndexNowService(env, site).notify([articlePath(article.slug), '/'], locals.cfContext);
     return new Response(JSON.stringify(article), {
       status: 200,
       headers: { 'Content-Type': 'application/json' }
@@ -69,16 +84,16 @@ export const PATCH: APIRoute = async ({ request }) => {
   }
 };
 
-export const DELETE: APIRoute = async ({ request }) => {
+export const DELETE: APIRoute = async ({ request, site, locals }) => {
   try {
     const url = new URL(request.url);
     const id = url.searchParams.get('id');
     const { id: validatedId } = idParamSchema.parse({ id });
 
     const articleService = new ArticleService(env.DB);
-    const success = await articleService.delete(validatedId);
+    const deletedSlug = await articleService.delete(validatedId);
 
-    if (!success) {
+    if (!deletedSlug) {
       return new Response(JSON.stringify({
         error: 'Article not found'
       }), {
@@ -87,6 +102,11 @@ export const DELETE: APIRoute = async ({ request }) => {
       });
     }
 
+    await purgeOgTargets(getSiteUrl(env, site), [
+      { kind: 'site' },
+      { kind: 'article', slug: deletedSlug },
+    ]);
+    new IndexNowService(env, site).notify([articlePath(deletedSlug), '/'], locals.cfContext);
     return new Response(null, { status: 204 });
   } catch (error) {
     return handleApiError(error);
