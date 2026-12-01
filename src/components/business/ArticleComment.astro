@@ -7,19 +7,18 @@ interface Props {
 }
 
 const { slug, title } = Astro.props;
-const config: { PUBLIC_BLUA_ENDPOINT?: string; PUBLIC_BLUA_SITE_KEY?: string } = env as typeof env & {
-  PUBLIC_BLUA_ENDPOINT?: string;
-  PUBLIC_BLUA_SITE_KEY?: string;
-};
+const config = env as typeof env & { PUBLIC_BLUA_ENDPOINT?: string; PUBLIC_BLUA_SITE_KEY?: string };
 const endpoint = (config.PUBLIC_BLUA_ENDPOINT ?? import.meta.env.PUBLIC_BLUA_ENDPOINT)?.replace(/\/+$/, "");
 const siteKey = config.PUBLIC_BLUA_SITE_KEY ?? import.meta.env.PUBLIC_BLUA_SITE_KEY;
 if (Boolean(endpoint) !== Boolean(siteKey)) throw new Error("Configure both PUBLIC_BLUA_ENDPOINT and PUBLIC_BLUA_SITE_KEY");
 ---
 
-<article-comments data-slug={slug} data-title={title} data-endpoint={endpoint} data-site={siteKey}>
-  <div data-thread></div>
-  <button type="button" hidden>Retry loading comments</button>
-</article-comments>
+{endpoint && siteKey && (
+  <article-comments data-module={new URL("/embed.js", endpoint).href}>
+    <blua-comments endpoint={endpoint} site-key={siteKey} page-key={slug} page-title={title} theme="dark"></blua-comments>
+    <button type="button" hidden>Retry loading comments</button>
+  </article-comments>
+)}
 
 <style>
   article-comments {
@@ -33,36 +32,28 @@ if (Boolean(endpoint) !== Boolean(siteKey)) throw new Error("Configure both PUBL
   class ArticleComments extends HTMLElement {
     private observer?: IntersectionObserver;
     private controller?: AbortController;
+
     public connectedCallback(): void {
-      const thread = this.querySelector<HTMLElement>("[data-thread]");
-      const retry = this.querySelector<HTMLButtonElement>("button");
-      if (!thread || !retry || thread.childElementCount) return;
+      const retry = this.querySelector("button");
+      const moduleUrl = this.dataset.module;
+      if (!retry || !moduleUrl || customElements.get("blua-comments")) return;
+
       const controller = new AbortController();
       this.controller = controller;
       const load = async (): Promise<void> => {
         retry.hidden = true;
         try {
-          const { endpoint, site, slug, title } = this.dataset;
-          if (endpoint && site) {
-            await import(/* @vite-ignore */ new URL("embed.js", endpoint + "/").href);
-            if (controller.signal.aborted) return;
-            const element = document.createElement("blua-comments");
-            element.setAttribute("endpoint", endpoint);
-            element.setAttribute("site-key", site);
-            element.setAttribute("page-key", slug || location.pathname);
-            element.setAttribute("page-title", title || document.title);
-            element.setAttribute("locale", document.documentElement.lang || navigator.language);
-            thread.replaceChildren(element);
-          } else {
-            const { initComments } = await import("./articleComments");
-            if (!controller.signal.aborted) initComments(thread, slug || location.pathname, title || document.title);
-          }
+          await import(/* @vite-ignore */ moduleUrl);
         } catch {
           if (!controller.signal.aborted) retry.hidden = false;
         }
       };
-      retry.addEventListener("click", () => void load(), { signal: controller.signal });
-      if (typeof IntersectionObserver === "undefined") { void load(); return; }
+
+      retry.addEventListener("click", load, { signal: controller.signal });
+      if (typeof IntersectionObserver === "undefined") {
+        void load();
+        return;
+      }
       this.observer = new IntersectionObserver(entries => {
         if (!entries.some(entry => entry.isIntersecting)) return;
         this.observer?.disconnect();
@@ -70,6 +61,7 @@ if (Boolean(endpoint) !== Boolean(siteKey)) throw new Error("Configure both PUBL
       }, { rootMargin: "120px 0px" });
       this.observer.observe(this);
     }
+
     public disconnectedCallback(): void {
       this.controller?.abort();
       this.observer?.disconnect();
