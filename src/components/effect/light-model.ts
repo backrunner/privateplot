@@ -23,6 +23,15 @@ export const EXTINCTION = 0.9;
 /** Peak opacity of the static CSS beam; matches the WebGL beam's average brightness. */
 export const BEAM_PEAK = 0.26;
 
+/** Entrance reveal duration in seconds. */
+export const REVEAL_DURATION = 2.3;
+/** Initial cone spread multiplier at reveal start (0 → 1 unfolds to full spread). */
+export const REVEAL_SPREAD_START = 0.18;
+/** Soft axial feather width along `t` (`b.y`) for the downward-projecting wavefront. */
+export const REVEAL_REACH_SOFT = 0.34;
+/** Final `uReach` value where the soft wavefront has completely cleared the viewport cone. */
+export const REVEAL_REACH_END = 1.46;
+
 export const beamProfile = (u: number): number => Math.exp(-PROFILE_K * u ** 4);
 
 export const beamFalloff = (t: number): number => Math.exp(-EXTINCTION * t) / (1 + FALLOFF_A * t * t);
@@ -37,6 +46,8 @@ uniform float uTan;  // tan(cone half-angle)
 uniform vec2 uMid;   // viewport centre, CSS px
 uniform float uLen;  // CSS gradient-line length for the beam angle, CSS px
 uniform float uTime; // seconds
+uniform float uReach; // axial projection front along b.y
+uniform float uFade;  // source emergence multiplier, 0 -> 1
 
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -61,7 +72,8 @@ vec2 beamSpace(vec2 p) {
 
 float beamLight(vec2 b) {
   float u2 = b.x * b.x;
-  return exp(-${f(PROFILE_K)} * u2 * u2 - ${f(EXTINCTION)} * b.y) / (1.0 + ${f(FALLOFF_A)} * b.y * b.y);
+  float front = 1.0 - smoothstep(uReach - ${f(REVEAL_REACH_SOFT)}, uReach, b.y + 0.045 * u2);
+  return uFade * front * exp(-${f(PROFILE_K)} * u2 * u2 - ${f(EXTINCTION)} * b.y) / (1.0 + ${f(FALLOFF_A)} * b.y * b.y);
 }
 
 // Shafts cast by unseen occluders near the source. The noise varies across the beam in angular

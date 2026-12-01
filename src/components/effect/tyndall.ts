@@ -1,4 +1,11 @@
-import { BEAM_EDGE, BEAM_PEAK, GLSL_BEAM } from './light-model';
+import {
+  BEAM_EDGE,
+  BEAM_PEAK,
+  GLSL_BEAM,
+  REVEAL_DURATION,
+  REVEAL_REACH_END,
+  REVEAL_SPREAD_START,
+} from './light-model';
 
 /**
  * WebGL layer for the volumetric beam: the beam itself (same model as the CSS cone, which it
@@ -194,6 +201,11 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
   // Random phase so shafts and motes don't restart from the same state on every page load.
   const epoch = performance.now() - (300 + Math.random() * 600) * 1000;
 
+  const isDirect = !reducedMotion.matches && !(cssNumber('--spotlight-fade') >= 0.03);
+  const anim = isDirect ? undefined : root.getAnimations()[0];
+  const activeMs = typeof anim?.currentTime === 'number' ? Math.max(0, anim.currentTime - 80) : performance.now();
+  const revealOrigin = isDirect ? performance.now() : performance.now() - activeMs;
+
   const gl = canvas.getContext('webgl', {
     alpha: true,
     premultipliedAlpha: true,
@@ -210,8 +222,10 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
   let seedBuffer: WebGLBuffer;
   let width = 0;
   let height = 0;
+  let baseTan = 0;
   let frame = 0;
   let lastDraw = 0;
+  let settled = reducedMotion.matches;
 
   const setUniforms = (p: Program, values: Record<string, number[]>) => {
     gl.useProgram(p.program);
@@ -258,7 +272,7 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
 
     // Geometry comes from the same custom properties the CSS cone uses (incl. breakpoints).
     const tilt = (cssNumber('--light-angle') * Math.PI) / 180;
-    const tan = Math.tan((cssNumber('--light-spread') * Math.PI) / 180);
+    baseTan = Math.tan((cssNumber('--light-spread') * Math.PI) / 180);
     const src = [(cssNumber('--light-x') / 100) * w, (cssNumber('--light-y') / 100) * h];
     const dir = [Math.sin(tilt), Math.cos(tilt)];
     // Length of the CSS gradient line for this angle, so `t` matches the falloff mask.
@@ -266,7 +280,7 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
 
     // A single triangle covering the cone out to BEAM_EDGE; the GPU clips it to the screen.
     const reach = (Math.hypot(src[0] - w / 2, src[1] - h / 2) + Math.hypot(w, h)) * 1.5;
-    const k = tan * BEAM_EDGE;
+    const k = baseTan * BEAM_EDGE;
     const [nx, ny] = [-dir[1], dir[0]];
     gl.bindBuffer(gl.ARRAY_BUFFER, coneBuffer);
     gl.bufferData(
@@ -279,46 +293,80 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
       gl.STATIC_DRAW,
     );
 
-    const shared = { uView: [w, h], uSrc: src, uDir: dir, uTan: [tan], uMid: [w / 2, h / 2], uLen: [len], uScale: [scale] };
+    const shared = { uView: [w, h], uSrc: src, uDir: dir, uTan: [baseTan], uMid: [w / 2, h / 2], uLen: [len], uScale: [scale] };
     setUniforms(haze, shared);
     if (dust) setUniforms(dust, shared);
 
     if (!frame) draw(performance.now());
   };
 
-  const draw = (now: number) => {
+  const computeReveal = (now: number) => {
+    if (settled || reducedMotion.matches) {
+      return { fade: 1, reach: REVEAL_REACH_END, spreadScale: 1, done: true };
+    }
+    const elapsed = Math.max(0, (now - revealOrigin) / 1000);
+    const p = Math.min(1, elapsed / REVEAL_DURATION);
+    if (p >= 1) {
+      return { fade: 1, reach: REVEAL_REACH_END, spreadScale: 1, done: true };
+    }
+    const pf = Math.min(1, p / 0.42);
+    const fade = 1 - (1 - pf) ** 2.2;
+    const pr = Math.sin((p * Math.PI) / 2) ** 1.2;
+    const reach = -0.02 + (REVEAL_REACH_END + 0.02) * pr;
+    const ps = Math.max(0, (p - 0.06) / 0.94);
+    const es = Math.sin((ps * Math.PI) / 2) ** 1.35;
+    const spreadScale = REVEAL_SPREAD_START + (1 - REVEAL_SPREAD_START) * es;
+    return { fade, reach, spreadScale, done: false };
+  };
+
+  const draw = (now: number): boolean => {
     const t = (now - epoch) / 1000;
+    const reveal = computeReveal(now);
+    const frameUniforms = {
+      uTime: [t],
+      uTan: [baseTan * reveal.spreadScale],
+      uReach: [reveal.reach],
+      uFade: [reveal.fade],
+    };
     gl.clear(gl.COLOR_BUFFER_BIT);
 
-    gl.useProgram(haze.program);
-    gl.uniform1f(haze.uniforms.get('uTime')!, t);
+    setUniforms(haze, frameUniforms);
     gl.bindBuffer(gl.ARRAY_BUFFER, coneBuffer);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     if (dust) {
-      gl.useProgram(dust.program);
-      gl.uniform1f(dust.uniforms.get('uTime')!, t);
+      setUniforms(dust, frameUniforms);
       gl.bindBuffer(gl.ARRAY_BUFFER, seedBuffer);
       gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
       gl.drawArrays(gl.POINTS, 0, moteCount);
     }
+
+    return reveal.done;
   };
 
   const tick = (now: number) => {
     frame = requestAnimationFrame(tick);
-    // Small tolerance so 60/120/144 Hz displays settle on an even divisor instead of jittering.
-    if (now - lastDraw < 1000 / FPS - 4) return;
+    // Render the entrance reveal at native refresh rate; throttle steady-state drift to FPS.
+    if (settled && now - lastDraw < 1000 / FPS - 4) return;
     lastDraw = now;
-    draw(now);
+    if (draw(now) && !settled) {
+      settled = true;
+      root.classList.add('is-settled');
+    }
   };
 
   const play = () => {
     cancelAnimationFrame(frame);
     frame = 0;
     if (gl.isContextLost()) return;
-    if (reducedMotion.matches) draw(performance.now());
-    else frame = requestAnimationFrame(tick);
+    if (reducedMotion.matches) {
+      draw(performance.now());
+      settled = true;
+      root.classList.add('is-settled');
+    } else {
+      frame = requestAnimationFrame(tick);
+    }
   };
 
   try {
@@ -341,19 +389,26 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
     event.preventDefault();
     cancelAnimationFrame(frame);
     frame = 0;
-    root.classList.remove('is-lit');
+    root.classList.remove('is-lit', 'is-direct');
+    root.classList.add('is-settled');
   });
   canvas.addEventListener('webglcontextrestored', () => {
     try {
+      settled = true;
       setup();
       resize();
       play();
-      root.classList.add('is-lit');
+      root.classList.add('is-lit', 'is-settled');
     } catch (error) {
       console.error(error);
     }
   });
 
   play();
-  root.classList.add('is-lit');
+  if (isDirect) {
+    root.classList.add('is-direct', 'is-lit');
+  } else {
+    root.classList.add('is-lit');
+    if (reducedMotion.matches) root.classList.add('is-settled');
+  }
 }

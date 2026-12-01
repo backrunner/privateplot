@@ -4,11 +4,12 @@ import { BEAM_EDGE, BEAM_PEAK, beamFalloff, beamProfile } from './light-model';
 /**
  * Volumetric light beam with Tyndall scattering.
  *
- * 1. A static CSS cone (conic gradient × linear falloff mask) sampled from the shared light model.
- *    No filters or blend modes: it is painted once and is what no-JS / no-WebGL visitors see.
- * 2. A WebGL layer (./tyndall.ts), loaded when the browser is idle, that renders the same beam
- *    with drifting haze, light shafts and dust motes that only light up inside it. It crossfades
- *    with the CSS cone at matched brightness, after which the CSS cone is hidden.
+ * 1. A CSS cone (conic gradient × linear falloff mask) sampled from the shared light model,
+ *    enhanced with `@property` entrance animations so no-JS / no-WebGL or slow-loading visitors
+ *    still see the beam ignite, project downward, and fan open.
+ * 2. A WebGL layer (./tyndall.ts), initialized via `requestAnimationFrame`, that renders the
+ *    same beam and entrance projection directly with drifting haze, light shafts, and dust motes
+ *    that only light up inside the advancing cone.
  */
 
 interface Geometry {
@@ -37,15 +38,15 @@ const {
   color = '#ffecd1',
   intensity = 1,
   dust = 420,
-  x = -4,
-  y = -140,
-  angle = 17,
-  spread = 9.5,
+  x = -10,
+  y = -85,
+  angle = 30,
+  spread = 10.5,
   mobile = {},
 } = Astro.props;
 
 const wide: Geometry = { x, y, angle, spread };
-const narrow: Geometry = { x: -33, y: -80, angle: 14, spread: 7.5, ...mobile };
+const narrow: Geometry = { x: -42, y: -55, angle: 24, spread: 8, ...mobile };
 
 const hex = color.replace('#', '');
 const fullHex = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex;
@@ -58,7 +59,7 @@ const STEPS = 24;
 const beamStops = Array.from({ length: STEPS + 1 }, (_, i) => {
   const u = -BEAM_EDGE + (2 * BEAM_EDGE * i) / STEPS;
   const alpha = round(BEAM_PEAK * intensity * beamProfile(u));
-  return `rgb(var(--light-rgb) / ${alpha}) calc(var(--light-spread) * ${round(u + BEAM_EDGE)}deg)`;
+  return `rgb(var(--light-rgb) / ${alpha}) calc(var(--light-eff-spread) * ${round(u + BEAM_EDGE)}deg)`;
 });
 
 // Falloff along the beam as it crosses the viewport.
@@ -71,7 +72,7 @@ const vars = {
   '--light-rgb': rgb,
   ...Object.fromEntries(Object.entries(wide).map(([k, v]) => [`--light-${k}-wide`, v])),
   ...Object.fromEntries(Object.entries(narrow).map(([k, v]) => [`--light-${k}-narrow`, v])),
-  '--light-beam': `conic-gradient(from calc((180 - var(--light-angle) - var(--light-spread) * ${BEAM_EDGE}) * 1deg) at var(--light-at), ${beamStops.join(', ')})`,
+  '--light-beam': `conic-gradient(from calc((180 - var(--light-angle) - var(--light-eff-spread) * ${BEAM_EDGE}) * 1deg) at var(--light-at), ${beamStops.join(', ')})`,
   '--light-falloff': `linear-gradient(calc((180 - var(--light-angle)) * 1deg), ${falloffStops.join(', ')})`,
 };
 const style = Object.entries(vars).map(([k, v]) => `${k}: ${v}`).join('; ');
@@ -83,22 +84,35 @@ const style = Object.entries(vars).map(([k, v]) => `${k}: ${v}`).join('; ');
 </div>
 
 <script>
+  import { startTyndall } from './tyndall';
+
   const root = document.querySelector<HTMLElement>('.light');
   const canvas = root?.querySelector<HTMLCanvasElement>('canvas');
 
   if (root && canvas) {
-    const start = () => {
-      import('./tyndall').then(({ startTyndall }) => startTyndall(root, canvas)).catch(console.error);
-    };
-    const schedule = () => {
-      if (typeof requestIdleCallback === 'function') requestIdleCallback(start, { timeout: 2000 });
-      else setTimeout(start, 200);
-    };
-
-    if (document.readyState === 'complete') schedule();
-    else addEventListener('load', schedule, { once: true });
+    requestAnimationFrame(() => startTyndall(root, canvas));
   }
 </script>
+
+<style is:global>
+  @property --spotlight-open {
+    syntax: '<number>';
+    inherits: true;
+    initial-value: 1;
+  }
+
+  @property --spotlight-fade {
+    syntax: '<number>';
+    inherits: true;
+    initial-value: 1;
+  }
+
+  @property --spotlight-reach {
+    syntax: '<percentage>';
+    inherits: true;
+    initial-value: 134%;
+  }
+</style>
 
 <style>
   .light {
@@ -107,6 +121,10 @@ const style = Object.entries(vars).map(([k, v]) => `${k}: ${v}`).join('; ');
     --light-angle: var(--light-angle-wide);
     --light-spread: var(--light-spread-wide);
     --light-at: calc(var(--light-x) * 1%) calc(var(--light-y) * 1%);
+    --spotlight-open: 1;
+    --spotlight-fade: 1;
+    --spotlight-reach: 134%;
+    --light-eff-spread: calc(var(--light-spread) * var(--spotlight-open));
 
     position: fixed;
     top: 0;
@@ -139,14 +157,16 @@ const style = Object.entries(vars).map(([k, v]) => `${k}: ${v}`).join('; ');
   }
 
   .light__beam {
+    --light-reach-mask: linear-gradient(
+      calc((180 - var(--light-angle)) * 1deg),
+      rgb(0 0 0 / var(--spotlight-fade)) calc(var(--spotlight-reach) - 34%),
+      transparent var(--spotlight-reach)
+    );
     background: var(--light-beam);
-    -webkit-mask-image: var(--light-falloff);
-    mask-image: var(--light-falloff);
-  }
-
-  .light__beam,
-  .light__haze {
-    transition: opacity 2s ease-in-out, visibility 0s;
+    -webkit-mask-image: var(--light-falloff), var(--light-reach-mask);
+    -webkit-mask-composite: source-in;
+    mask-image: var(--light-falloff), var(--light-reach-mask);
+    mask-composite: intersect;
   }
 
   .light__haze {
@@ -161,13 +181,54 @@ const style = Object.entries(vars).map(([k, v]) => `${k}: ${v}`).join('; ');
   .light.is-lit .light__beam {
     opacity: 0;
     visibility: hidden;
-    transition-delay: 0s, 2s;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .light__beam,
-    .light__haze {
-      transition: none;
+  .light.is-direct .light__beam {
+    display: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .light:not(.is-direct) .light__beam,
+    .light:not(.is-direct) .light__haze {
+      transition: opacity 2s ease-in-out, visibility 0s;
+    }
+
+    .light.is-lit:not(.is-direct) .light__beam {
+      transition-delay: 0s, 2s;
+    }
+
+    .light:not(.is-direct, .is-settled) {
+      animation:
+        spotlight-open 2.3s cubic-bezier(0.25, 0.1, 0.25, 1) 80ms backwards,
+        spotlight-reach 2.3s cubic-bezier(0.32, 0.04, 0.24, 1) 80ms backwards,
+        spotlight-fade 1.05s ease-out 80ms backwards;
+    }
+  }
+
+  @keyframes spotlight-open {
+    from {
+      --spotlight-open: 0.18;
+    }
+    to {
+      --spotlight-open: 1;
+    }
+  }
+
+  @keyframes spotlight-reach {
+    from {
+      --spotlight-reach: 0%;
+    }
+    to {
+      --spotlight-reach: 134%;
+    }
+  }
+
+  @keyframes spotlight-fade {
+    from {
+      --spotlight-fade: 0;
+    }
+    to {
+      --spotlight-fade: 1;
     }
   }
 </style>
