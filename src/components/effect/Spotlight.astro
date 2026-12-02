@@ -1,26 +1,29 @@
 ---
-import { BEAM_EDGE, BEAM_PEAK, beamFalloff, beamProfile } from './light-model';
+import { BEAM_EDGE, BEAM_PEAK, GLOW, beamFalloff, beamProfile, beamWindow, lampBloom } from './light-model';
 
 /**
- * Volumetric light beam with Tyndall scattering.
+ * Background spotlight: a soft cone of warm light from a lamp just out of frame, seen through
+ * faintly hazy air.
  *
- * 1. A CSS cone (conic gradient × linear falloff mask) sampled from the shared light model,
- *    enhanced with `@property` entrance animations so no-JS / no-WebGL or slow-loading visitors
- *    still see the beam ignite, project downward, and fan open.
- * 2. A WebGL layer (./tyndall.ts), initialized via `requestAnimationFrame`, that renders the
- *    same beam and entrance projection directly with drifting haze, light shafts, and dust motes
- *    that only light up inside the advancing cone.
+ * It is drawn by a WebGL layer (./tyndall.ts) — the cone, its glow and the lamp's glare, drifting
+ * haze and dust motes that only show where the light reaches them — which also plays the
+ * entrance: the lamp comes up like one on a dimmer, warming from amber to white.
+ *
+ * A static CSS cone sampled from the same model stands in when WebGL is unavailable or the
+ * context is lost (`.is-fallback`), and for visitors without JavaScript.
  */
 
 interface Geometry {
-  /** Cone apex x, % of viewport width. */
+  /** Lamp (cone apex) x, % of viewport width. */
   x: number;
-  /** Cone apex y, % of viewport height (negative = above the screen). */
+  /** Lamp y, % of viewport height (negative = above the screen). */
   y: number;
   /** Beam tilt from vertical, degrees; positive points down and to the right. */
   angle: number;
-  /** Cone half-angle to the half-intensity edge, degrees. */
+  /** Cone half-angle to the middle of its soft rim, degrees. */
   spread: number;
+  /** Lens radius — the beam's half-width as it leaves the lamp — % of viewport height. */
+  aperture: number;
 }
 
 interface Props extends Partial<Geometry> {
@@ -37,51 +40,70 @@ interface Props extends Partial<Geometry> {
 const {
   color = '#ffecd1',
   intensity = 1,
-  dust = 420,
-  x = -10,
-  y = -85,
-  angle = 30,
-  spread = 10.5,
+  dust = 360,
+  x = 4,
+  y = -24,
+  angle = 27,
+  spread = 12,
+  aperture = 10,
   mobile = {},
 } = Astro.props;
 
-const wide: Geometry = { x, y, angle, spread };
-const narrow: Geometry = { x: -42, y: -55, angle: 24, spread: 8, ...mobile };
+const wide: Geometry = { x, y, angle, spread, aperture };
+const narrow: Geometry = { x: 6, y: -10, angle: 16, spread: 11, aperture: 6, ...mobile };
 
 const hex = color.replace('#', '');
 const fullHex = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex;
 const rgb = [0, 2, 4].map((i) => parseInt(fullHex.slice(i, i + 2), 16)).join(' ');
 
 const round = (n: number) => +n.toFixed(4);
-const STEPS = 24;
 
-// Cross-section across the beam (angular, so the penumbra widens away from the source).
-const beamStops = Array.from({ length: STEPS + 1 }, (_, i) => {
-  const u = -BEAM_EDGE + (2 * BEAM_EDGE * i) / STEPS;
-  const alpha = round(BEAM_PEAK * intensity * beamProfile(u));
-  return `rgb(var(--light-rgb) / ${alpha}) calc(var(--light-eff-spread) * ${round(u + BEAM_EDGE)}deg)`;
-});
+// Fallback cone cross-section, centred on the cone's virtual apex. Stops are sampled more densely
+// near the axis, where the rim is, than out in the smooth glow. Like the WebGL layer, `u` is
+// measured in tangent space (across / along), so each stop sits at atan(u · tan(spread)).
+const BEAM_STEPS = 32;
+const at = (u: number) => `calc(var(--light-edge) + atan(${round(u)} * var(--light-tan)))`;
+const beamStops = Array.from({ length: BEAM_STEPS + 1 }, (_, i) => {
+  const s = (2 * i) / BEAM_STEPS - 1;
+  const u = Math.sign(s) * BEAM_EDGE * Math.abs(s) ** 1.7;
+  return `rgb(var(--light-rgb) / ${round(BEAM_PEAK * intensity * beamProfile(u))}) ${at(u)}`;
+}).join(', ');
+// The glare fans out along the beam: the same angular window the glow uses. It is flat inside
+// 0.7 · BEAM_EDGE, so only its shoulders need stops.
+const shoulder = [1, 0.94, 0.88, 0.82, 0.76, 0.7].map((k) => k * BEAM_EDGE);
+const windowStops = [...shoulder.map((u) => -u), ...shoulder.reverse()]
+  .map((u) => `rgb(0 0 0 / ${round(beamWindow(u))}) ${at(u)}`)
+  .join(', ');
 
-// Falloff along the beam as it crosses the viewport.
-const falloffStops = Array.from({ length: STEPS + 1 }, (_, i) => {
-  const t = i / STEPS;
-  return `rgb(0 0 0 / ${round(beamFalloff(t))}) ${round(t * 100)}%`;
-});
+// Fall-off with distance from the lamp, in viewport heights, and the lamp's glare.
+const RADIAL_STEPS = 16;
+const RADIAL_MAX = 2.6;
+const radial = (fn: (r: number) => string) =>
+  Array.from({ length: RADIAL_STEPS + 1 }, (_, i) => {
+    const r = RADIAL_MAX * (i / RADIAL_STEPS) ** 1.6;
+    return `${fn(r)} ${round(r * 100)}vh`;
+  }).join(', ');
+const falloffStops = radial((r) => `rgb(0 0 0 / ${round(beamFalloff(r))})`);
+const bloomStops = radial((r) => `rgb(var(--light-rgb) / ${round((BEAM_PEAK * intensity * lampBloom(r)) / (1 + GLOW))})`);
 
 const vars = {
   '--light-rgb': rgb,
   ...Object.fromEntries(Object.entries(wide).map(([k, v]) => [`--light-${k}-wide`, v])),
   ...Object.fromEntries(Object.entries(narrow).map(([k, v]) => [`--light-${k}-narrow`, v])),
-  '--light-beam': `conic-gradient(from calc((180 - var(--light-angle) - var(--light-eff-spread) * ${BEAM_EDGE}) * 1deg) at var(--light-at), ${beamStops.join(', ')})`,
-  '--light-falloff': `linear-gradient(calc((180 - var(--light-angle)) * 1deg), ${falloffStops.join(', ')})`,
+  '--light-edge': `atan(${round(BEAM_EDGE)} * var(--light-tan))`,
+  '--light-beam': `conic-gradient(from calc(180deg - var(--light-angle) * 1deg - var(--light-edge)) at var(--light-apex), ${beamStops})`,
+  '--light-window': `conic-gradient(from calc(180deg - var(--light-angle) * 1deg - var(--light-edge)) at var(--light-apex), ${windowStops})`,
+  '--light-falloff': `radial-gradient(circle at var(--light-at), ${falloffStops})`,
+  '--light-bloom': `radial-gradient(circle at var(--light-at), ${bloomStops})`,
 };
 const style = Object.entries(vars).map(([k, v]) => `${k}: ${v}`).join('; ');
 ---
 
 <div class="light" aria-hidden="true" style={style} data-intensity={intensity} data-dust={dust}>
-  <div class="light__beam"></div>
+  <div class="light__fallback"><div class="light__beam"></div></div>
   <canvas class="light__haze"></canvas>
 </div>
+<noscript><style is:inline>.light__fallback { display: block !important; }</style></noscript>
 
 <script>
   import { startTyndall } from './tyndall';
@@ -94,37 +116,20 @@ const style = Object.entries(vars).map(([k, v]) => `${k}: ${v}`).join('; ');
   }
 </script>
 
-<style is:global>
-  @property --spotlight-open {
-    syntax: '<number>';
-    inherits: true;
-    initial-value: 1;
-  }
-
-  @property --spotlight-fade {
-    syntax: '<number>';
-    inherits: true;
-    initial-value: 1;
-  }
-
-  @property --spotlight-reach {
-    syntax: '<percentage>';
-    inherits: true;
-    initial-value: 134%;
-  }
-</style>
-
 <style>
   .light {
     --light-x: var(--light-x-wide);
     --light-y: var(--light-y-wide);
     --light-angle: var(--light-angle-wide);
     --light-spread: var(--light-spread-wide);
+    --light-aperture: var(--light-aperture-wide);
+    --light-tan: tan(var(--light-spread) * 1deg);
+    /* The lamp, and the virtual apex behind it where the cone's sides (through the lens edge) meet. */
     --light-at: calc(var(--light-x) * 1%) calc(var(--light-y) * 1%);
-    --spotlight-open: 1;
-    --spotlight-fade: 1;
-    --spotlight-reach: 134%;
-    --light-eff-spread: calc(var(--light-spread) * var(--spotlight-open));
+    --light-back: calc(var(--light-aperture) / var(--light-tan) * 1vh);
+    --light-apex:
+      calc(var(--light-x) * 1% - var(--light-back) * sin(var(--light-angle) * 1deg))
+      calc(var(--light-y) * 1% - var(--light-back) * cos(var(--light-angle) * 1deg));
 
     position: fixed;
     top: 0;
@@ -145,9 +150,11 @@ const style = Object.entries(vars).map(([k, v]) => `${k}: ${v}`).join('; ');
       --light-y: var(--light-y-narrow);
       --light-angle: var(--light-angle-narrow);
       --light-spread: var(--light-spread-narrow);
+      --light-aperture: var(--light-aperture-narrow);
     }
   }
 
+  .light__fallback,
   .light__beam,
   .light__haze {
     position: absolute;
@@ -156,79 +163,36 @@ const style = Object.entries(vars).map(([k, v]) => `${k}: ${v}`).join('; ');
     height: 100%;
   }
 
+  .light__fallback {
+    display: none;
+    background: var(--light-bloom);
+    -webkit-mask-image: var(--light-window);
+    mask-image: var(--light-window);
+  }
+
   .light__beam {
-    --light-reach-mask: linear-gradient(
-      calc((180 - var(--light-angle)) * 1deg),
-      rgb(0 0 0 / var(--spotlight-fade)) calc(var(--spotlight-reach) - 34%),
-      transparent var(--spotlight-reach)
-    );
     background: var(--light-beam);
-    -webkit-mask-image: var(--light-falloff), var(--light-reach-mask);
-    -webkit-mask-composite: source-in;
-    mask-image: var(--light-falloff), var(--light-reach-mask);
-    mask-composite: intersect;
+    -webkit-mask-image: var(--light-falloff);
+    mask-image: var(--light-falloff);
   }
 
-  .light__haze {
-    opacity: 0;
+  .light.is-fallback .light__fallback {
+    display: block;
   }
 
-  .light.is-lit .light__haze {
-    opacity: 1;
-  }
-
-  /* Once the WebGL beam has taken over, drop the CSS one so it isn't composited any more. */
-  .light.is-lit .light__beam {
-    opacity: 0;
-    visibility: hidden;
-  }
-
-  .light.is-direct .light__beam {
+  .light.is-fallback .light__haze {
     display: none;
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    .light:not(.is-direct) .light__beam,
-    .light:not(.is-direct) .light__haze {
-      transition: opacity 2s ease-in-out, visibility 0s;
-    }
-
-    .light.is-lit:not(.is-direct) .light__beam {
-      transition-delay: 0s, 2s;
-    }
-
-    .light:not(.is-direct, .is-settled) {
-      animation:
-        spotlight-open 2.3s cubic-bezier(0.25, 0.1, 0.25, 1) 80ms backwards,
-        spotlight-reach 2.3s cubic-bezier(0.32, 0.04, 0.24, 1) 80ms backwards,
-        spotlight-fade 1.05s ease-out 80ms backwards;
+    .light__fallback {
+      animation: light-on 2.2s cubic-bezier(0.4, 0, 0.2, 1) backwards;
     }
   }
 
-  @keyframes spotlight-open {
+  @keyframes light-on {
     from {
-      --spotlight-open: 0.18;
-    }
-    to {
-      --spotlight-open: 1;
-    }
-  }
-
-  @keyframes spotlight-reach {
-    from {
-      --spotlight-reach: 0%;
-    }
-    to {
-      --spotlight-reach: 134%;
-    }
-  }
-
-  @keyframes spotlight-fade {
-    from {
-      --spotlight-fade: 0;
-    }
-    to {
-      --spotlight-fade: 1;
+      opacity: 0;
     }
   }
 </style>

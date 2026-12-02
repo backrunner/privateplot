@@ -1,35 +1,29 @@
-import {
-  BEAM_EDGE,
-  BEAM_PEAK,
-  GLSL_BEAM,
-  REVEAL_DURATION,
-  REVEAL_REACH_END,
-  REVEAL_SPREAD_START,
-} from './light-model';
+import { BEAM_EDGE, BEAM_PEAK, GLSL_BEAM, REVEAL_DURATION, revealLevel, revealTint } from './light-model';
 
 /**
- * WebGL layer for the volumetric beam: the beam itself (same model as the CSS cone, which it
- * replaces at matched brightness) with drifting haze, light shafts, and dust motes that only
- * show up where the beam lights them (the Tyndall effect).
+ * WebGL renderer for the background spotlight: the soft cone, the glow scattered around it and
+ * the glare of the lamp, with slowly drifting haze and dust motes that only show up where the
+ * light reaches them (the Tyndall effect). It also plays the entrance, so nothing has to be kept
+ * in sync with CSS; the CSS cone is only a fallback for when WebGL is unavailable.
  *
  * Cost control:
- * - the haze pass only shades the cone's footprint, not the whole screen;
+ * - the haze pass only shades the light's wedge in front of the lens, not the whole screen, and
+ *   computes fine noise only where it can be seen;
  * - dust motion, lighting and twinkle run in the vertex shader from static seeds, so there is
- *   no per-frame CPU work or buffer upload — just one uniform per program;
+ *   no per-frame CPU work or buffer upload — just a few uniforms per program;
  * - the backing store is capped at PIXEL_BUDGET pixels (everything here is soft anyway);
- * - frames are throttled to FPS, rAF pauses in background tabs, and reduced-motion users get a
- *   single still frame.
+ * - the entrance renders at the display's refresh rate, after which frames are throttled to FPS;
+ *   rAF pauses in background tabs, and reduced-motion users get a single still frame.
  */
 
 const FPS = 30;
 const PIXEL_BUDGET = 800_000;
 const MAX_DPR = 1.5;
-const MAX_MOTES = 600;
-/** Smooth part of the beam, and the part modulated by shafts/haze (density averages ≈ 0.55). */
-const HAZE_BASE = BEAM_PEAK * 0.55;
-const HAZE_GAIN = BEAM_PEAK * 0.82;
+const MAX_MOTES = 500;
+/** Haze brightness; the haze × shaft modulation averages ≈ 0.9, so this matches BEAM_PEAK. */
+const HAZE_GAIN = BEAM_PEAK * 1.1;
 /** Peak brightness of a mote sitting on the beam axis. */
-const DUST_GAIN = 1.3;
+const DUST_GAIN = 1.5;
 
 const FRAGMENT_PRECISION = /* glsl */ `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
@@ -55,26 +49,38 @@ const HAZE_FS = /* glsl */ `
 ${FRAGMENT_PRECISION}
 ${GLSL_BEAM}
 uniform vec3 uColor;
-uniform float uBase;
 uniform float uGain;
 varying vec2 vPos;
 
 void main() {
   vec2 b = beamSpace(vPos);
-  float light = beamLight(b);
+  float core = beamCore(b);
+  float glow = beamGlow(b);
+  float bloom = lampBloom(b);
+  if (core + glow + bloom < 0.002) {
+    gl_FragColor = vec4(0.0);
+    return;
+  }
 
-  // Pockets of denser haze carried along by slow air currents.
-  vec2 q = vPos / uLen;
-  float haze = vnoise(q * 2.4 + vec2(uTime * 0.011, -uTime * 0.017)) * 0.6
-             + vnoise(q * 6.5 - vec2(uTime * 0.019, uTime * 0.007)) * 0.4;
-  float density = mix(0.3, 1.0, shafts(b)) * (0.65 + 0.7 * haze * haze);
+  // Large, faint pockets of denser haze carried along by slow air currents, and gentle
+  // structure in the cone itself. The glow and glare are diffuse, so only the haze touches them.
+  // Detail is only computed where it can be seen: the fine haze octave where the light is
+  // bright enough to show it, the shaft noise only inside the cone's rim.
+  vec2 q = vPos / uUnit;
+  float haze = vnoise(q * 1.1 + vec2(uTime * 0.012, -uTime * 0.018));
+  float rays = 1.0;
+  if (core > 0.004) {
+    haze = haze * 0.65 + vnoise(q * 2.8 - vec2(uTime * 0.02, uTime * 0.008)) * 0.35;
+    rays = mix(0.8, 1.1, shafts(b));
+  }
+  float air = 0.84 + 0.36 * haze * haze;
 
-  vec3 col = uColor * (light * (uBase + uGain * density));
-  // Fine particles scatter short wavelengths more, so the thin fringe of the beam reads
-  // slightly cooler than its warm core.
-  col *= mix(vec3(1.0), vec3(0.86, 0.94, 1.1), clamp(abs(b.x) * 0.5, 0.0, 1.0));
+  vec3 col = uColor * (uGain * (air * (core * rays + glow) + bloom));
+  // Fine particles scatter short wavelengths more, so the soft rim of the cone and the glow
+  // around it read slightly cooler than its warm core.
+  col *= mix(vec3(1.0), vec3(0.88, 0.95, 1.08), clamp(abs(b.x) * 0.35, 0.0, 1.0));
   // Sub-LSB dither breaks up 8-bit banding in the soft gradients.
-  col += hash12(gl_FragCoord.xy) * (1.0 / 255.0) * step(0.004, light);
+  col = max(col + (hash12(gl_FragCoord.xy) - 0.5) * (1.0 / 255.0), 0.0);
 
   gl_FragColor = vec4(col, max(col.r, max(col.g, col.b)));
 }
@@ -106,9 +112,10 @@ void main() {
                      cos(t * 0.19 + s * 29.0) + 0.6 * cos(t * 0.59 + s * 11.0)) * mix(5.0, 16.0, z);
   vec2 p = mod(aSeed.xy * domain + drift * t + wander, domain) - M;
 
-  // Motes are only visible by the light they scatter: bright in the beam, gone outside it.
+  // Motes are only visible by the light they scatter: bright in the cone and near the lamp,
+  // faint in the glow around it, gone in the dark.
   vec2 b = beamSpace(p);
-  float lit = beamLight(b) * (0.3 + 0.7 * shafts(b));
+  float lit = beamCore(b) * (0.4 + 0.6 * shafts(b)) + 0.3 * beamGlow(b) + 0.4 * lampBloom(b);
 
   // Tumbling flakes: a gentle shimmer plus brief specular glints.
   float shimmer = 0.6 + 0.4 * sin(t * (0.8 + 2.0 * fract(s * 13.7)) + s * 80.0);
@@ -189,6 +196,7 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
   const cssNumber = (name: string) => parseFloat(style.getPropertyValue(name));
   const color = style.getPropertyValue('--light-rgb').trim().split(/\s+/).map((c) => Number(c) / 255);
   const intensity = Number(root.dataset.intensity ?? 1);
+  const fallback = () => root.classList.add('is-fallback');
 
   // Fixed for the page's lifetime; positions are fractions of the viewport so a resize
   // just stretches the field.
@@ -198,13 +206,8 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
   );
   const seeds = new Float32Array(moteCount * 4).map(Math.random);
 
-  // Random phase so shafts and motes don't restart from the same state on every page load.
+  // Random phase so haze and motes don't restart from the same state on every page load.
   const epoch = performance.now() - (300 + Math.random() * 600) * 1000;
-
-  const isDirect = !reducedMotion.matches && !(cssNumber('--spotlight-fade') >= 0.03);
-  const anim = isDirect ? undefined : root.getAnimations()[0];
-  const activeMs = typeof anim?.currentTime === 'number' ? Math.max(0, anim.currentTime - 80) : performance.now();
-  const revealOrigin = isDirect ? performance.now() : performance.now() - activeMs;
 
   const gl = canvas.getContext('webgl', {
     alpha: true,
@@ -214,7 +217,10 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
     stencil: false,
     powerPreference: 'low-power',
   });
-  if (!gl) return;
+  if (!gl) {
+    fallback();
+    return;
+  }
 
   let haze: Program;
   let dust: Program | undefined;
@@ -222,9 +228,9 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
   let seedBuffer: WebGLBuffer;
   let width = 0;
   let height = 0;
-  let baseTan = 0;
   let frame = 0;
   let lastDraw = 0;
+  let revealStart = 0;
   let settled = reducedMotion.matches;
 
   const setUniforms = (p: Program, values: Record<string, number[]>) => {
@@ -241,14 +247,14 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
   const setup = () => {
     haze = createProgram(gl, HAZE_VS, HAZE_FS, 'aPos');
     coneBuffer = gl.createBuffer()!;
-    setUniforms(haze, { uColor: color, uBase: [HAZE_BASE * intensity], uGain: [HAZE_GAIN * intensity] });
+    setUniforms(haze, { uGain: [HAZE_GAIN * intensity] });
 
     if (moteCount > 0) {
       dust = createProgram(gl, DUST_VS, DUST_FS, 'aSeed');
       seedBuffer = gl.createBuffer()!;
       gl.bindBuffer(gl.ARRAY_BUFFER, seedBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, seeds, gl.STATIC_DRAW);
-      setUniforms(dust, { uColor: color, uGain: [DUST_GAIN * intensity] });
+      setUniforms(dust, { uGain: [DUST_GAIN * intensity] });
     }
 
     gl.enableVertexAttribArray(0);
@@ -272,68 +278,55 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
 
     // Geometry comes from the same custom properties the CSS cone uses (incl. breakpoints).
     const tilt = (cssNumber('--light-angle') * Math.PI) / 180;
-    baseTan = Math.tan((cssNumber('--light-spread') * Math.PI) / 180);
-    const src = [(cssNumber('--light-x') / 100) * w, (cssNumber('--light-y') / 100) * h];
+    const tan = Math.tan((cssNumber('--light-spread') * Math.PI) / 180);
+    const lamp = [(cssNumber('--light-x') / 100) * w, (cssNumber('--light-y') / 100) * h];
     const dir = [Math.sin(tilt), Math.cos(tilt)];
-    // Length of the CSS gradient line for this angle, so `t` matches the falloff mask.
-    const len = Math.abs(w * dir[0]) + Math.abs(h * dir[1]);
+    // The cone's sides pass through the edge of the lens and meet at a virtual apex behind it.
+    const lens = (cssNumber('--light-aperture') / 100) * h || 0;
+    const back = lens / tan;
+    const src = [lamp[0] - dir[0] * back, lamp[1] - dir[1] * back];
 
-    // A single triangle covering the cone out to BEAM_EDGE; the GPU clips it to the screen.
+    // A quad covering the light's wedge out to BEAM_EDGE, from the lens forward (nothing shines
+    // behind the lamp); the GPU clips it to the screen.
     const reach = (Math.hypot(src[0] - w / 2, src[1] - h / 2) + Math.hypot(w, h)) * 1.5;
-    const k = baseTan * BEAM_EDGE;
+    const k = tan * BEAM_EDGE;
+    const near = lens * BEAM_EDGE;
     const [nx, ny] = [-dir[1], dir[0]];
     gl.bindBuffer(gl.ARRAY_BUFFER, coneBuffer);
     gl.bufferData(
       gl.ARRAY_BUFFER,
       new Float32Array([
-        src[0] - dir[0] * 8, src[1] - dir[1] * 8,
+        lamp[0] + nx * near, lamp[1] + ny * near,
+        lamp[0] - nx * near, lamp[1] - ny * near,
         src[0] + reach * (dir[0] + nx * k), src[1] + reach * (dir[1] + ny * k),
         src[0] + reach * (dir[0] - nx * k), src[1] + reach * (dir[1] - ny * k),
       ]),
       gl.STATIC_DRAW,
     );
 
-    const shared = { uView: [w, h], uSrc: src, uDir: dir, uTan: [baseTan], uMid: [w / 2, h / 2], uLen: [len], uScale: [scale] };
+    const shared = { uView: [w, h], uSrc: src, uLamp: lamp, uDir: dir, uTan: [tan], uUnit: [h], uScale: [scale] };
     setUniforms(haze, shared);
     if (dust) setUniforms(dust, shared);
 
     if (!frame) draw(performance.now());
   };
 
-  const computeReveal = (now: number) => {
-    if (settled || reducedMotion.matches) {
-      return { fade: 1, reach: REVEAL_REACH_END, spreadScale: 1, done: true };
-    }
-    const elapsed = Math.max(0, (now - revealOrigin) / 1000);
-    const p = Math.min(1, elapsed / REVEAL_DURATION);
-    if (p >= 1) {
-      return { fade: 1, reach: REVEAL_REACH_END, spreadScale: 1, done: true };
-    }
-    const pf = Math.min(1, p / 0.42);
-    const fade = 1 - (1 - pf) ** 2.2;
-    const pr = Math.sin((p * Math.PI) / 2) ** 1.2;
-    const reach = -0.02 + (REVEAL_REACH_END + 0.02) * pr;
-    const ps = Math.max(0, (p - 0.06) / 0.94);
-    const es = Math.sin((ps * Math.PI) / 2) ** 1.35;
-    const spreadScale = REVEAL_SPREAD_START + (1 - REVEAL_SPREAD_START) * es;
-    return { fade, reach, spreadScale, done: false };
-  };
-
+  /** Draws one frame; returns whether the entrance has finished. */
   const draw = (now: number): boolean => {
-    const t = (now - epoch) / 1000;
-    const reveal = computeReveal(now);
+    const p = settled ? 1 : Math.min(1, (now - revealStart) / 1000 / REVEAL_DURATION);
+    const level = revealLevel(p);
+    const tint = revealTint(level);
     const frameUniforms = {
-      uTime: [t],
-      uTan: [baseTan * reveal.spreadScale],
-      uReach: [reveal.reach],
-      uFade: [reveal.fade],
+      uTime: [(now - epoch) / 1000],
+      uLevel: [level],
+      uColor: color.map((c, i) => c * tint[i]),
     };
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     setUniforms(haze, frameUniforms);
     gl.bindBuffer(gl.ARRAY_BUFFER, coneBuffer);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
     if (dust) {
       setUniforms(dust, frameUniforms);
@@ -342,18 +335,15 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
       gl.drawArrays(gl.POINTS, 0, moteCount);
     }
 
-    return reveal.done;
+    return p >= 1;
   };
 
   const tick = (now: number) => {
     frame = requestAnimationFrame(tick);
-    // Render the entrance reveal at native refresh rate; throttle steady-state drift to FPS.
+    // Render the entrance at native refresh rate; throttle steady-state drift to FPS.
     if (settled && now - lastDraw < 1000 / FPS - 4) return;
     lastDraw = now;
-    if (draw(now) && !settled) {
-      settled = true;
-      root.classList.add('is-settled');
-    }
+    if (draw(now)) settled = true;
   };
 
   const play = () => {
@@ -361,9 +351,8 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
     frame = 0;
     if (gl.isContextLost()) return;
     if (reducedMotion.matches) {
-      draw(performance.now());
       settled = true;
-      root.classList.add('is-settled');
+      draw(performance.now());
     } else {
       frame = requestAnimationFrame(tick);
     }
@@ -371,10 +360,12 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
 
   try {
     setup();
+    revealStart = performance.now();
     resize();
   } catch (error) {
     console.error(error);
-    return; // the static CSS cone stays on its own
+    fallback();
+    return;
   }
 
   let pendingResize = 0;
@@ -389,8 +380,7 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
     event.preventDefault();
     cancelAnimationFrame(frame);
     frame = 0;
-    root.classList.remove('is-lit', 'is-direct');
-    root.classList.add('is-settled');
+    fallback();
   });
   canvas.addEventListener('webglcontextrestored', () => {
     try {
@@ -398,17 +388,11 @@ export function startTyndall(root: HTMLElement, canvas: HTMLCanvasElement): void
       setup();
       resize();
       play();
-      root.classList.add('is-lit', 'is-settled');
+      root.classList.remove('is-fallback');
     } catch (error) {
       console.error(error);
     }
   });
 
   play();
-  if (isDirect) {
-    root.classList.add('is-direct', 'is-lit');
-  } else {
-    root.classList.add('is-lit');
-    if (reducedMotion.matches) root.classList.add('is-settled');
-  }
 }
