@@ -316,18 +316,35 @@ class PrivateplotSettingTab extends PluginSettingTab {
 					})
 			);
 
+		let tokenInput: HTMLInputElement | undefined;
 		new Setting(containerEl)
 			.setName("Auth Token")
 			.setDesc("Your PrivatePlot authentication token")
-			.addText((text) =>
+			.addText((text) => {
+				tokenInput = text.inputEl;
+				text.inputEl.type = "password";
+				text.inputEl.autocomplete = "off";
 				text
 					.setPlaceholder("Enter your auth token")
 					.setValue(this.plugin.settings.authToken)
 					.onChange(async (value) => {
-						this.plugin.settings.authToken = value;
+						this.plugin.settings.authToken = value.trim();
 						await this.plugin.saveSettings();
-					})
-			);
+					});
+			})
+			.addExtraButton((button) => {
+				button
+					.setIcon("eye")
+					.setTooltip("Show auth token")
+					.onClick(() => {
+						if (!tokenInput) return;
+						const hidden = tokenInput.type === "password";
+						tokenInput.type = hidden ? "text" : "password";
+						button
+							.setIcon(hidden ? "eye-off" : "eye")
+							.setTooltip(hidden ? "Hide auth token" : "Show auth token");
+					});
+			});
 
 		new Setting(containerEl)
 			.setName("Concurrency")

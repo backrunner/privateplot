@@ -257,3 +257,57 @@ test('SEO metadata, structured data, feeds, robots.txt, and canonical redirects 
 
   assert.equal((await writeArticle('DELETE', undefined, id)).status, 204);
 });
+
+test('internal API auth enforces constant-time token check, no-store caching, and strict CORS isolation', async () => {
+  for (const token of [undefined, 'short', 'test-tokeX']) {
+    const headers = { Origin: 'https://backrunner.blog' };
+    if (token !== undefined) headers['X-Internal-Auth-Token'] = token;
+    const res = await server.fetch('/api/internal/articles', { headers });
+    assert.equal(res.status, 401);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal(res.headers.get('access-control-allow-origin'), null);
+  }
+
+  for (const origin of ['https://backrunner.blog', 'http://backrunner.blog', 'app://obsidian.md']) {
+    const preflight = await server.fetch('/api/internal/article', {
+      method: 'OPTIONS',
+      headers: { Origin: origin },
+    });
+    assert.equal(preflight.status, 401);
+    assert.equal(preflight.headers.get('cache-control'), 'no-store');
+    assert.equal(preflight.headers.get('access-control-allow-origin'), null);
+  }
+
+  const authorized = await server.fetch('/api/internal/articles', {
+    headers: {
+      'X-Internal-Auth-Token': 'test-token',
+      Origin: 'https://backrunner.blog',
+    },
+  });
+  assert.equal(authorized.status, 200);
+  assert.equal(authorized.headers.get('cache-control'), 'no-store');
+  assert.equal(authorized.headers.get('access-control-allow-origin'), null);
+
+  for (const probePath of ['/API/internal/articles', '/api/internal/nonexistent', '/api/internal/articles/']) {
+    const res = await server.fetch(probePath);
+    assert.equal(res.status, 401);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+  }
+
+  const publicAllowed = await server.fetch('/api/articles', {
+    headers: { Origin: 'https://backrunner.blog' },
+  });
+  assert.equal(publicAllowed.status, 200);
+  assert.equal(publicAllowed.headers.get('access-control-allow-origin'), 'https://backrunner.blog');
+  assert.equal(publicAllowed.headers.get('access-control-allow-credentials'), null);
+  assert.equal(publicAllowed.headers.get('access-control-allow-methods'), 'GET, HEAD, OPTIONS');
+  assert.equal(publicAllowed.headers.get('access-control-allow-headers'), 'Content-Type');
+
+  for (const disallowedOrigin of ['http://backrunner.blog', 'app://obsidian.md']) {
+    const res = await server.fetch('/api/articles', {
+      headers: { Origin: disallowedOrigin },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('access-control-allow-origin'), null);
+  }
+});

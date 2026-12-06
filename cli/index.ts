@@ -52,7 +52,8 @@ program
   .command('settings')
   .description('Configure PrivatePlot settings')
   .option('--host <host>', 'Set instance hostname')
-  .option('--token <token>', 'Set internal auth token')
+  .option('--token [token]', 'Set internal auth token (omit value to enter securely)')
+  .option('--token-stdin', 'Read internal auth token from stdin')
   .action(handleSettings);
 
 const links = program

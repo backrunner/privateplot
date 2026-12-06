@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -77,4 +77,41 @@ test('the CLI preserves notes and routes create, skip, update and delete to the 
   const secondHost = await run(dir, host + 'other-instance/', ['publish', 'note.md']);
   assert.equal(secondHost.code, 0, secondHost.output);
   assert.equal(methods.at(-1), 'PUT');
+});
+
+test('settings rejects non-local HTTP hosts and securely stores stdin tokens with 0600 permissions', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'privateplot-settings-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const runSettings = (args, stdinText) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [cli, 'settings', ...args], {
+      cwd: dir,
+      env: { ...process.env, PRIVATEPLOT_HOST: '', INTERNAL_AUTH_TOKEN: '' },
+      timeout: 5000,
+    });
+    let output = '';
+    child.stdout.on('data', data => { output += data; });
+    child.stderr.on('data', data => { output += data; });
+    child.on('error', reject);
+    child.on('close', code => resolve({ code, output }));
+    if (stdinText !== undefined) child.stdin.end(stdinText);
+    else child.stdin.end();
+  });
+
+  for (const badHost of ['http://example.com', 'http://localhost.example.com']) {
+    const rejected = await runSettings(['--host', badHost]);
+    assert.equal(rejected.code, 1, `expected ${badHost} to be rejected`);
+    assert.match(rejected.output, /must use HTTPS/);
+  }
+
+  const configPath = join(dir, '.privateplot');
+  await writeFile(configPath, 'instanceHost: https://old.example\n', { mode: 0o644 });
+  await chmod(configPath, 0o644);
+
+  const saved = await runSettings(['--host', 'example.com', '--token-stdin'], 'secret-from-stdin\n');
+  assert.equal(saved.code, 0, saved.output);
+  const content = await readFile(configPath, 'utf8');
+  assert.match(content, /instanceHost:\s+https:\/\/example\.com/);
+  assert.match(content, /internalAuthToken:\s+secret-from-stdin/);
+  assert.equal((await stat(configPath)).mode & 0o777, 0o600);
 });

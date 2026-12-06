@@ -1,5 +1,7 @@
 # wrangler.toml
 name = "privateplot"
+# Disable workers.dev once custom domain routes are configured to prevent bypassing zone rules.
+workers_dev = false
 compatibility_date = "2026-11-23"
 compatibility_flags = [ "nodejs_compat" ]
 main = "@astrojs/cloudflare/entrypoints/server"
