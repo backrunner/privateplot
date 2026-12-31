@@ -48,27 +48,19 @@ const resolvedLang = seo?.lang ?? lang ?? 'en';
 <style lang="scss">
   .page-container {
     width: 100%;
-    max-width: 1000px;
+    max-width: 64rem;
     min-height: 100vh;
     min-height: 100dvh;
     margin: 0 auto;
     position: relative;
     display: flex;
     flex-direction: column;
-    overflow-x: hidden;
-    padding: 1.5rem 0;
+    padding: clamp(1rem, 3vw, 2rem) min(3.5vw, 2rem);
     box-sizing: border-box;
     z-index: 10;
   }
 
   main {
     flex: 1;
-  }
-
-  @media screen and (max-width: 1000px) {
-    .page-container {
-      padding: 1.5rem 1rem;
-      box-sizing: border-box;
-    }
   }
 </style>

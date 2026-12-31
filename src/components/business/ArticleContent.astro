@@ -1,6 +1,7 @@
 ---
-import { formatDate, isValidDate, areDifferentDates, getDateOptionsFromCf } from '../../utils/date';
+import { getDateOptionsFromCf } from '../../utils/date';
 import ArticleComment from './ArticleComment.astro';
+import ArticleDates from './ArticleDates.astro';
 import '../../styles/markdown.scss';
 
 interface Props {
@@ -11,125 +12,47 @@ interface Props {
 }
 
 const { title, createdDate, updatedDate, slug } = Astro.props;
-
-const showCreatedDate = isValidDate(createdDate);
-const showUpdatedDate = isValidDate(updatedDate) && areDifferentDates(createdDate, updatedDate);
-const onlyCreatedDate = showCreatedDate && !showUpdatedDate;
 const dateFormatOptions = getDateOptionsFromCf(Astro.request.cf);
 ---
 
 <article class="article-content">
-  <div class="prose">
-    <div class="title-container">
-      <div class="title-border" aria-hidden="true"></div>
-      <h1 class="title">{title}</h1>
-    </div>
+  <header class="article-header">
+    <h1>{title}</h1>
+    <ArticleDates createdAt={createdDate} updatedAt={updatedDate} dateFormatOptions={dateFormatOptions} />
+  </header>
 
-    <div class="meta">
-      {showUpdatedDate && updatedDate && (
-        <span class="date-capsule">
-          Updated: <time datetime={updatedDate.toISOString()}>{formatDate(updatedDate, dateFormatOptions)}</time>
-        </span>
-      )}
-      {showCreatedDate && !onlyCreatedDate && (
-        <span class="date-capsule date-capsule--desktop-only">
-          Created: <time datetime={createdDate.toISOString()}>{formatDate(createdDate, dateFormatOptions)}</time>
-        </span>
-      )}
-      {onlyCreatedDate && (
-        <span class="date-capsule">
-          <time datetime={createdDate.toISOString()}>{formatDate(createdDate, dateFormatOptions)}</time>
-        </span>
-      )}
-    </div>
-
-    <div class="content">
-      <slot />
-    </div>
-
-    <ArticleComment slug={slug} title={title} />
-  </div>
+  <slot />
+  <ArticleComment slug={slug} title={title} />
 </article>
 
 <style lang="scss">
   .article-content {
-    width: 100%;
-    margin: 1.25em auto;
-    padding: 2rem 2.5rem;
-    box-sizing: border-box;
+    margin-block-start: var(--section-gap);
+    padding: min(5vw, 3.75rem);
+    border: 1px solid var(--line);
     border-radius: var(--block-radius);
     background: var(--block-bg);
     backdrop-filter: var(--block-blur);
     box-shadow: var(--block-shadow);
-    text-rendering: optimizeLegibility;
 
     @media (max-width: 540px) {
-      padding: 1.25rem;
+      padding-block: 1.75rem;
       border-radius: var(--block-radius-sm);
     }
+  }
 
-    .title-container {
-      position: relative;
-      display: flex;
-      align-items: center;
+  .article-header {
+    padding-block-end: var(--section-gap);
+    margin-block-end: clamp(1.5rem, 4vw, 2.25rem);
+    border-block-end: 1px solid var(--line);
 
-      .title-border {
-        position: absolute;
-        left: 0;
-        width: 4px;
-        height: 60%;
-        background: var(--accent-bar);
-        border-radius: 2px;
-        box-sizing: border-box;
-      }
-
-      .title {
-        font-size: 1.75rem;
-        font-weight: 700;
-        line-height: 1.3;
-        padding-left: 1rem;
-        margin: 1.5rem 0;
-        letter-spacing: -0.02em;
-
-        @media (max-width: 540px) {
-          font-size: 1.35rem;
-          padding-left: 0.75rem;
-          margin: 1rem 0;
-        }
-      }
-    }
-
-    .meta {
-      display: flex;
-      gap: 0.75rem;
-      margin-bottom: 2rem;
-
-      @media (max-width: 540px) {
-        flex-wrap: wrap;
-        gap: 0.5rem;
-        margin-bottom: 1.5rem;
-      }
-
-      .date-capsule {
-        background: var(--fill-2);
-        color: var(--text-80);
-        padding: 0.35rem 0.75rem;
-        border-radius: 20px;
-        font-size: 0.875rem;
-
-        @media (max-width: 540px) {
-          padding: 0.25rem 0.5rem;
-          font-size: 0.75rem;
-        }
-      }
-
-      .date-capsule--desktop-only {
-        display: inline-block;
-
-        @media (max-width: 540px) {
-          display: none;
-        }
-      }
+    h1 {
+      margin: 0 0 1rem;
+      font-size: clamp(1.625rem, 1.25rem + 1.5vw, 2.25rem);
+      line-height: 1.35;
+      letter-spacing: -0.02em;
+      overflow-wrap: anywhere;
+      text-wrap: balance;
     }
   }
 </style>

@@ -38,14 +38,16 @@ const initial = [...name.trim()][0]?.toUpperCase();
     height: 100%;
     padding: 1.5rem;
     box-sizing: border-box;
+    border: 1px solid var(--line);
     border-radius: var(--block-radius);
     background: var(--block-bg);
     backdrop-filter: var(--block-blur);
-    transition: transform var(--transition), filter var(--transition);
+    box-shadow: var(--block-shadow);
+    transition: border-color var(--transition);
 
-    &:hover {
-      transform: translateY(-2px);
-      filter: brightness(1.06);
+    &:hover,
+    &:focus-within {
+      border-color: var(--line-strong);
     }
 
     @media (max-width: 540px) {
@@ -63,11 +65,10 @@ const initial = [...name.trim()][0]?.toUpperCase();
     height: 3rem;
     border-radius: 50%;
     overflow: hidden;
-    background: var(--fill-2);
-    color: var(--text-60);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
     font-size: 1.125rem;
     font-weight: 600;
-    filter: brightness(0.92);
 
     img {
       position: absolute;
@@ -87,7 +88,7 @@ const initial = [...name.trim()][0]?.toUpperCase();
   .friend-link__meta {
     display: flex;
     flex-direction: column;
-    gap: 0.125rem;
+    gap: 0.25rem;
     min-width: 0;
   }
 
@@ -96,7 +97,7 @@ const initial = [...name.trim()][0]?.toUpperCase();
     font-size: 1.125rem;
     font-weight: 600;
     line-height: 1.4;
-    color: var(--text-80);
+    color: var(--text);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -117,7 +118,7 @@ const initial = [...name.trim()][0]?.toUpperCase();
         outline: none;
 
         &::after {
-          outline: 2px solid var(--text-60);
+          outline: 2px solid var(--accent);
           outline-offset: 3px;
         }
       }
@@ -129,7 +130,7 @@ const initial = [...name.trim()][0]?.toUpperCase();
   }
 
   .friend-link:hover .friend-link__name {
-    color: var(--text);
+    color: var(--warm);
   }
 
   .friend-link__host {
@@ -144,7 +145,8 @@ const initial = [...name.trim()][0]?.toUpperCase();
     grid-column: 1 / -1;
     margin: 0;
     font-size: 0.95rem;
-    line-height: 1.6;
+    line-height: 1.75;
+    overflow-wrap: anywhere;
     color: var(--text-80);
     display: -webkit-box;
     -webkit-line-clamp: 3;
